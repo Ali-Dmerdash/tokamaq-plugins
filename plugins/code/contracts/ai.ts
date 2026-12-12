@@ -105,6 +105,7 @@ export interface TurnHooks {
   readonly afterTimeoutNotice?: string;
   /** Runs before the agent starts. A failure, exception or timeout prevents the agent from starting. */
   before?(turn: TurnInfo): Promise<void | Failure<string, JsonValue>>;
+  note?(turn: TurnInfo): Promise<string | void>;
   /** Runs after the agent settles. Errors and timeouts are notices; they never change its outcome. */
   after?(turn: TurnInfo): Promise<void>;
 }

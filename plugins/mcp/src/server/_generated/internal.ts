@@ -24,8 +24,11 @@ type References = {
     readonly "drop": ReferenceFromDefinition<typeof import("../sessions")["drop"]>;
     readonly "endpoint": ReferenceFromDefinition<typeof import("../sessions")["endpoint"]>;
     readonly "hubFolder": ReferenceFromDefinition<typeof import("../sessions")["hubFolder"]>;
+    readonly "issue": ReferenceFromDefinition<typeof import("../sessions")["issue"]>;
     readonly "markClosed": ReferenceFromDefinition<typeof import("../sessions")["markClosed"]>;
+    readonly "release": ReferenceFromDefinition<typeof import("../sessions")["release"]>;
     readonly "reserve": ReferenceFromDefinition<typeof import("../sessions")["reserve"]>;
+    readonly "reserved": ReferenceFromDefinition<typeof import("../sessions")["reserved"]>;
     readonly "sweep": ReferenceFromDefinition<typeof import("../sessions")["sweep"]>;
     readonly "taskSessionEnabled": ReferenceFromDefinition<typeof import("../sessions")["taskSessionEnabled"]>;
   };
@@ -51,8 +54,11 @@ export const internal: References = createApi("mcp", [
   "sessions:drop",
   "sessions:endpoint",
   "sessions:hubFolder",
+  "sessions:issue",
   "sessions:markClosed",
+  "sessions:release",
   "sessions:reserve",
+  "sessions:reserved",
   "sessions:sweep",
   "sessions:taskSessionEnabled",
   "settings:isEnabled",

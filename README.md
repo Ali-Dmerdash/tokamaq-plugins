@@ -3,7 +3,7 @@
 The plugins for [Tokamaq](https://github.com/pixelscortex/tokamaq). The app
 ships with no plugins: it loads whatever builds are in its **plugins folder**.
 This repository builds and installs `chat`, `ai`, `code`, `claude`, `codex`,
-`basic-auth`, `agent-proxy` and `ai-profiles`, plus the `hello` example.
+`basic-auth`, `antigravity`, `code-sync`, `mcp`, `agent-proxy` and `ai-profiles`.
 
 ## Set up
 

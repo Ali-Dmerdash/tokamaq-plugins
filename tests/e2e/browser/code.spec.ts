@@ -126,7 +126,7 @@ test("reopening Chat removes local snapshots of a thread deleted elsewhere", asy
   }
 });
 
-test("a turn's change card opens the review panel and the branch chip follows the branch", async ({
+test("a turn's change card opens the files panel and the branch chip follows the branch", async ({
   browser,
 }) => {
   const context = await browser.newContext();
@@ -191,15 +191,15 @@ test("a turn's change card opens the review panel and the branch chip follows th
     await expect(page.getByRole("img", { name: "Branch feat/csv-export" })).toBeVisible();
 
     await card.click();
-    const panel = page.getByRole("region", { name: "Review" });
-    await expect(panel.getByRole("heading", { name: "Turn 1 · 2 files +2 −1" })).toBeVisible();
-    const files = panel.getByRole("list", { name: "Changed files" }).getByRole("listitem");
-    await expect(files).toHaveText(["README.md+1−1", "agent.txt+10"]);
-    const readme = panel.getByRole("article", { name: "Diff of README.md" });
-    await expect(readme).toContainText("@@ -1,3 +1,3 @@");
-    await expect(readme).toContainText("−Export as PDF.");
-    await expect(readme).toContainText("+Export as PDF or CSV.");
-    await expect(page.getByRole("button", { name: "Review panel" })).toHaveAttribute("aria-pressed", "true");
+    const panel = page.getByRole("region", { name: "Files" });
+    await expect(page.getByRole("button", { name: "Files panel" })).toHaveAttribute("aria-pressed", "true");
+    const readme = panel.getByRole("button", { name: "README.md Modified" });
+    await expect(readme).toBeVisible();
+    await readme.click();
+    await expect(panel).toContainText("Export as PDF or CSV.");
+    await panel.getByRole("button", { name: /^agent\.txt/ }).click();
+    await expect(panel).toContainText("written by the agent");
+    await expect(panel).not.toContainText("Export as PDF or CSV.");
 
     // A turn that changes nothing shows no card; the first turn keeps its own.
     const secondMsg = await client.mutation(chat.messages.post, { threadId: started.threadId, text: "Say it back" });
@@ -216,10 +216,10 @@ test("a turn's change card opens the review panel and the branch chip follows th
 
     await page.getByRole("button", { name: "Thread only" }).click();
     await expect(panel).toHaveCount(0);
-    await page.getByRole("button", { name: "Review panel" }).click();
-    await expect(panel.getByRole("heading", { name: "Turn 1 · 2 files +2 −1" })).toBeVisible();
+    await page.getByRole("button", { name: "Files panel" }).click();
+    await expect(readme).toBeVisible();
 
-    // A plain browser has no local part: no card, chip or panel.
+    // Folder metadata enables Layout, but this browser has no local snapshots or branch.
     const plain = await browser.newPage();
     try {
       await plain.addInitScript(
@@ -231,7 +231,8 @@ test("a turn's change card opens the review panel and the branch chip follows th
       await expect(conversation(plain).getByText("You wrote: Say it back")).toBeVisible();
       await expect(conversation(plain).getByRole("button", { name: /^Review turn/ })).toHaveCount(0);
       await expect(plain.getByRole("img", { name: /^Branch / })).toHaveCount(0);
-      await expect(plain.getByRole("group", { name: "Layout" })).toHaveCount(0);
+      await expect(plain.getByRole("button", { name: "Thread only" })).toHaveAttribute("aria-pressed", "true");
+      await expect(plain.getByRole("region", { name: "Files" })).toHaveCount(0);
     } finally {
       await plain.close();
     }
@@ -242,7 +243,7 @@ test("a turn's change card opens the review panel and the branch chip follows th
   }
 });
 
-test("a folder without Git stays plain chat until Git appears, then tracking starts", async ({ browser }) => {
+test("a chosen folder allows browsing before Git tracking starts", async ({ browser }) => {
   const context = await browser.newContext();
   // Outside the checkout, which would otherwise be the folder's repository.
   const folder = await mkdtemp(join(tmpdir(), "tokamaq-plain-folder-"));
@@ -261,7 +262,7 @@ test("a folder without Git stays plain chat until Git appears, then tracking sta
     await expect(replies(page).first()).toContainText("You wrote: Hello without Git");
     await expect(page.getByRole("button", { name: /^Review turn/ })).toHaveCount(0);
     await expect(page.getByRole("img", { name: /^Branch / })).toHaveCount(0);
-    await expect(page.getByRole("group", { name: "Layout" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Files panel" })).toBeVisible();
 
     const git = gitIn(folder, desk.home);
     git("init", "--quiet", "--initial-branch=main");
