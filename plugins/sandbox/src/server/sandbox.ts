@@ -18,11 +18,16 @@ const leaseId = () =>
 
 export const providers = query({
   async handler(ctx) {
+    const env = await ctx.db.query("environments").first();
+    const connection = await ctx.db.query("connections").first();
     const workers = await ctx.db.query("workers").collect();
     return workers.map((w) => ({
       id: w.provider,
       name: w.provider === "daytona" ? "Daytona" : w.provider,
-      available: w.seen > Date.now() - 90_000,
+      available:
+        w.seen > Date.now() - 90_000 &&
+        (w.provider !== "daytona" ||
+          (connection ? connection.ready : !env || env.state === "ready")),
     }));
   },
 });
@@ -68,6 +73,12 @@ export const enqueue = internalMutation({
       .withIndex("by_provider", (q) => q.eq("provider", provider))
       .first();
     if (!worker || worker.seen < Date.now() - 90_000) throw new Error("Sandbox provider offline.");
+    if (provider === "daytona") {
+      const env = await ctx.db.query("environments").first();
+      const connection = await ctx.db.query("connections").first();
+      if (connection ? !connection.ready : env && env.state !== "ready")
+        throw new Error("Check the Daytona snapshot in Sandboxes.");
+    }
     const old = await ctx.db
       .query("jobs")
       .withIndex("by_thread", (q) => q.eq("owner", owner).eq("threadId", threadId))
@@ -79,16 +90,13 @@ export const enqueue = internalMutation({
     if (!last || turns.some((t) => t.state === "running" || t.state === "waiting"))
       throw new Error("Finish a turn before sending this thread.");
     const agent = last.agent.id;
-    if (agent !== "codex" && agent !== "claude")
-      throw new Error("Unsupported agent.");
-    const profileId = await ctx
-      .use(profiles)
-      .checkExecution({
-        threadId,
-        agent,
-        model: last.model,
-        ...(last.effort ? { effort: last.effort } : {}),
-      });
+    if (agent !== "codex" && agent !== "claude") throw new Error("Unsupported agent.");
+    const profileId = await ctx.use(profiles).checkExecution({
+      threadId,
+      agent,
+      model: last.model,
+      ...(last.effort ? { effort: last.effort } : {}),
+    });
     const messages = await ctx.use(chat).listMessages(ref);
     const history = messages.map((m) => [
       m.role,

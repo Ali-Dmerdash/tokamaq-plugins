@@ -44,7 +44,7 @@ function mount(options: {
       <ClientContext value={connection}>
         <RegionProvider>
           <RegionOutlet name="footer" />
-          <ThreadSandboxFloating threadId={threadId} />
+          <ThreadSandboxFloating threadId={threadId} settings={() => {}} />
         </RegionProvider>
       </ClientContext>
     ),
@@ -167,7 +167,7 @@ test("without a connected worker the popover explains where configuration lives"
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Sandbox for this thread" }));
     const dialog = await screen.findByRole("dialog", { name: "Thread sandbox" });
-    await within(dialog).findByText(/No sandbox workers are connected/);
+    await within(dialog).findByText(/Connect Daytona in Settings/);
     expect(within(dialog).queryByRole("button", { name: "Send" })).toBeNull();
     expect(within(dialog).queryByRole("textbox")).toBeNull();
   } finally {

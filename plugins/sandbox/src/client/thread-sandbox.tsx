@@ -31,7 +31,7 @@ function errorText(cause: unknown): string {
  * read what came back. Configuration stays on the workspace server; the
  * popover never shows or asks for a key.
  */
-export function ThreadSandboxFloating(props: { threadId: string }) {
+export function ThreadSandboxFloating(props: { threadId: string; settings: () => void }) {
   const client = useClient();
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -173,6 +173,18 @@ export function ThreadSandboxFloating(props: { threadId: string }) {
                   {(row) => <span class="text-data text-ink-3">{statusWord(row().status)}</span>}
                 </Show>
               </div>
+              <Show when={!composing() || !endedJob()}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setOpen(false);
+                    props.settings();
+                  }}
+                >
+                  {providers().length ? "Settings" : "Set up sandboxes"}
+                </Button>
+              </Show>
               <Show when={endedJob() && composing()}>
                 <Button
                   variant="ghost"
@@ -274,9 +286,8 @@ export function ThreadSandboxFloating(props: { threadId: string }) {
                 <Show
                   when={providers().length > 0}
                   fallback={
-                    <p class="py-1 text-row text-ink-3">
-                      No sandbox workers are connected. A worker registers itself with the workspace
-                      server; its key stays in the server's environment.
+                    <p class="py-1 text-row text-ink-2">
+                      Connect Daytona in Settings to run an agent away from this device.
                     </p>
                   }
                 >

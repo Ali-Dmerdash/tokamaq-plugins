@@ -1,7 +1,7 @@
 # Hosted thread execution
 
 Keep daily work on the stable production app. Use a separate Coolify development
-app, URL, database volume, plugin directory, worker key, provider credentials and
+app, URL, database volume, plugin directory, provider credentials and
 test workspace. Never point two versions at the same store. Build the runtime in
 CI and pin its immutable image by commit. Do not promote the moving dev tag.
 A second Coolify environment alone does not provide RAM or a separate host:
@@ -52,7 +52,35 @@ Push the combined image to a private registry and use its digest in Coolify.
 Mount only the data volume; mounting an empty folder over the plugin path
 would hide the packaged artifacts. Keep the previous digest for rollback.
 
-## Deploy
+## Managed Daytona (default)
+
+From the plugins checkout, package the server image above with its coordinator:
+
+```sh
+docker build --build-arg "BASE=tokamaq-dev:$runtime-$plugins" -f workers/sandbox/Server.Dockerfile -t tokamaq-managed workers/sandbox
+```
+
+Deploy this single image with the Space's existing HTTPS TOKAMAQ_PUBLIC_URL
+and private persistent /data volume. No separate worker, snapshot or Daytona
+environment variables are needed. The supervisor gives the server and
+coordinator a new shared worker token on each boot. Keep /data/.sandbox-vault
+private and back it up with the store. Losing it requires reconnecting Daytona.
+Use one instance per store.
+
+The Space owner pastes a Daytona API key under Settings → Sandboxes. Connect
+checks snapshot read access without launching compute. The key must also
+allow creating, running and deleting sandboxes. It is encrypted with AES-GCM
+before storage. Only the coordinator decrypts the saved value; the disposable
+sandbox receives short-lived execution credentials, never the Daytona key.
+The first run builds Snapshot.Dockerfile through Daytona's image API. Runs
+are shared billing for all members. Disconnect removes the saved connection
+once all jobs finish; it does not revoke the key in Daytona.
+
+An offline-only desktop cannot serve the agent profile or MCP endpoints
+to Daytona. A local preview can verify a key but it does not transfer it to
+another Space. Connect in the hosted Space where the thread lives.
+
+## External coordinator (alternative for existing deployments)
 
 1. Deploy the matching hosted Server image with HTTPS, a separate persistent
    /data volume, and installed plugin artifacts under /opt/tokamaq/plugins.
@@ -69,7 +97,15 @@ would hide the packaged artifacts. Keep the previous digest for rollback.
    One coordinator handles one job at a time; replicas claim independently.
    Add a driver in main.mjs implementing create(minutes) returning run(job)
    and destroy(). Require an independent provider-side deletion deadline.
-4. Sign in as a test member, select a profile and complete a turn. In the
+4. Open **Settings → Sandboxes** as the Space owner. The coordinator offers
+   DAYTONA_SNAPSHOT by default; add a comma-separated DAYTONA_SNAPSHOTS list
+   for alternative approved snapshots. Use the same list on all replicas.
+   Selecting one asks the coordinator to verify it via Daytona's read API. No compute is created. The
+   worker rechecks every five minutes. Snapshot changes wait for queued runs;
+   a running job keeps its existing environment. Upgrade the server plugin
+   before the coordinator. Older coordinators do not report snapshots and
+   cannot claim new work after the environment is registered.
+5. Sign in as a test member, select a profile and complete a turn. In the
    thread footer open Sandbox, type a request and Send. Verify the saved
    reply and confirm deletion in Daytona. Try cancellation and a different
    member before promoting the same artifacts to production.

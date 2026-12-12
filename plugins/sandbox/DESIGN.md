@@ -32,14 +32,22 @@ popover anchored above the trigger (`surface-card`, `border-edge` ring,
 - A refused Send (not the thread's creator, a turn still running, the provider
   offline, an over-long request) shows the server's sentence as a red label
   line above the hint; the typed request stays.
-- With no provider registered yet, the compose form is one line: "No sandbox
-  workers are connected. A worker registers itself with the workspace server;
-  its key stays in the server's environment."
+- With no worker, **Set up sandboxes** opens the same settings view as
+  Settings → Sandboxes. With a provider, the header offers **Settings**.
+
+**Sandboxes** (`src/client/sandboxes.tsx`, App 1:1: Sandbox · Connect Daytona and
+Sandbox · Connected) shows a single Daytona row. The Space owner enters a
+masked API key and clicks Connect. Connecting checks access without creating
+compute. The form clears after a request. A connected account offers Disconnect
+when no jobs are active. Members see status without key controls. Existing
+external coordinators retain their approved environment picker. Your active
+runs lists only your threads and uses the same cancellation path as the footer.
+The local preview distinguishes a verified key from a hosted execution target.
 
 Escape and clicking outside close the popover. Switching threads closes it and
 drops the draft.
 
-Configuration never enters the window: providers come from the server's
+Secret values never enter the window: providers come from the server's
 `sandbox:providers` query (a worker that has called in with the key held in
 the server's `TOKAMAQ_SANDBOX_WORKER_KEY`), and the popover sends only the
 thread id, the provider id and the request text. The run uses the agent, model
@@ -71,4 +79,4 @@ Chat: the footer trigger and popover on the open thread stage (after chat's
 
 ## Primitives used
 
-Button, Icon, ScrollArea, StatusIcon and Textarea.
+Button, Icon, Input, Menu, ScrollArea, StatusIcon and Textarea.

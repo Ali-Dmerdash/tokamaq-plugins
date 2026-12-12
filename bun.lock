@@ -63,6 +63,9 @@
     "plugins/sandbox": {
       "name": "sandbox",
       "version": "0.1.0",
+      "dependencies": {
+        "@noble/ciphers": "2.4.0",
+      },
     },
   },
   "packages": {
