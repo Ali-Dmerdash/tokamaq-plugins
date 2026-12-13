@@ -12,6 +12,8 @@ drags subscription cards into it, in the order they are used, first one first;
 composer’s Profile column narrows the picker to the enabled subscriptions
 in that profile: Claude for Claude subscriptions and Codex for ChatGPT
 subscriptions, with each agent’s own models. A mixed profile offers both.
+Antigravity always uses the device setup under AI, even when a profile is
+selected. Manage its CLI and sign in there.
 The thread keeps its agent when switching profiles; if it isn't offered,
 the picker says "Not available" and holds Send until the pick changes.
 

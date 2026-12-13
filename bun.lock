@@ -7,7 +7,7 @@
     },
     "plugins/agent-proxy": {
       "name": "agent-proxy",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@noble/hashes": "2.0.1",
       },

@@ -4,28 +4,26 @@ import { expect, test } from "@playwright/test";
 import { asDesktop } from "./desktop";
 import { out, screen, shot } from "./screen-capture";
 
-test("Profiles offers Google and starts Antigravity OAuth without a local CLI login", async ({ browser }) => {
+test("Profiles offers only Claude and ChatGPT even with Antigravity installed", async ({ browser }) => {
   const base = process.env.TOKAMAQ_PLUGIN_DIR!;
-  const plugins = await mkdtemp(join(dirname(base), "google-profile-"));
+  const plugins = await mkdtemp(join(dirname(base), "local-agent-"));
   await cp(base, plugins, { recursive: true });
-  for (const id of ["agent-proxy", "ai-profiles"])
+  for (const id of ["agent-proxy", "ai-profiles", "antigravity"])
     await cp(join(process.env.TOKAMAQ_E2E_EXTRA_PLUGINS!, id), join(plugins, id), { recursive: true });
   const context = await browser.newContext(screen);
   try {
-    await asDesktop(context, { plugins, env: { TOKAMAQ_ANTIGRAVITY_CLIENT_SECRET: "synthetic" } });
+    await asDesktop(context, { plugins });
     const page = await context.newPage();
     await page.goto("/");
+    await page.getByRole("link", { name: "AI", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Antigravity", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Profiles" }).click();
     await page.getByRole("button", { name: "Add subscription" }).click();
-    const google = page.getByRole("button", { name: "Google" });
-    await expect(google).toBeVisible();
-    if (out) await shot(page, "profiles-google");
-    await google.click();
-    await page.getByRole("button", { name: /Antigravity subscription/ }).click();
-    const dialog = page.getByRole("dialog", { name: "Sign in to Antigravity" });
-    await expect(dialog.getByRole("button", { name: "Open sign-in page" })).toBeVisible();
-    await expect(dialog.getByRole("textbox", { name: "Address the sign-in ended on" })).toBeVisible();
-    if (out) await shot(page, "profiles-antigravity");
+    const dialog = page.getByRole("dialog", { name: "Add subscription" });
+    await expect(dialog.getByRole("button", { name: "Anthropic" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "OpenAI" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /Google|Antigravity/ })).toHaveCount(0);
+    if (out) await shot(page, "profiles-companies");
   } finally {
     await context.close();
   }
