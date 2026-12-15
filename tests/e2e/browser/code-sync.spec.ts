@@ -101,7 +101,7 @@ async function connect(page: Page, url: string, token: string, name: string) {
   const yourName = page.getByRole("textbox", { name: "Your name" });
   if (await yourName.count()) await yourName.fill(name);
   await open.click();
-  await expect(page.getByRole("status", { name: "Connection status" })).toHaveText(address);
+  await expect(page.getByRole("button", { name: `Server: ${address}`, exact: true })).toHaveText(address);
 }
 
 const conversation = (page: Page) => page.getByRole("log", { name: "Conversation" });
@@ -131,10 +131,7 @@ async function startThread(
   text: string,
   options: { edit?: () => Promise<void>; reply?: string } = {},
 ) {
-  const started = await client.mutation(chat.threads.start, {
-    text,
-    folder: { kind: "chosen", path: folder },
-  });
+  const started = await client.action(chat.folders.startLocal, { text, path: folder });
   await seedTurn(client, { ...started, folder }, {
     edit: options.edit,
     reply: options.reply ?? `You wrote: ${text}`,

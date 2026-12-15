@@ -51,20 +51,29 @@ export async function withSync(name, body, env = {}) {
   try {
     const address = await h.serve("shared", { shared: true });
     async function member(name, owner = false, extra = {}) {
-      const token = owner ? h.ownerToken : (await h.signInMember(address, name)).key;
+      const token = owner ? await h.ownerDevice(address, name) : (await h.signInMember(address, name)).key;
       const person = { name, runnerName: name, token, env: { ...env, ...extra } };
       await connect(person);
       return person;
     }
     async function connect(person) {
       const { token, runnerName, env } = person;
-      person.client = await h.connect(address, { token, runnerName, env, local: true });
+      person.client = await h.connect(address, { token, runnerName, env, local: true, attach: true });
       person.identity = await person.client.query(authCaller, {});
     }
     await body({ h, ...h.api, member, connect });
   } finally {
     await h.close();
   }
+}
+
+export async function startProject(chat, owner, path) {
+  const started = await owner.action(chat.folders.startLocal, { text: "Work on the project", path });
+  assert.equal(started.warning, undefined, "the owner’s Runner binds the checkout");
+  const args = { threadId: started.threadId };
+  assert.equal(await owner.action(chat.folders.resolve, args), path, "the creator resolves the checkout locally");
+  assert.equal(await owner.query(chat.folders.deviceFolder, args), null, "the server cannot read the creator’s path");
+  return started;
 }
 
 export async function project(h, owner, name, entries = {}) {
@@ -82,8 +91,7 @@ export async function project(h, owner, name, entries = {}) {
   git(folder, "push", "--quiet", "-u", "origin", "main");
   const sha = git(folder, "rev-parse", "HEAD").trim();
   owner.folder = folder;
-  const { threadId } = await owner.client.mutation(h.api.chat.threads.start,
-    { text: "Work on the project", folder: { kind: "chosen", path: folder } });
+  const { threadId } = await startProject(h.api.chat, owner.client, folder);
   const args = { threadId };
   assert.deepEqual(await owner.client.action(sync.base.record, args), { kind: "remote", remote, commit: sha, branch: "main" });
   return { args, sha };

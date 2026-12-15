@@ -82,8 +82,12 @@ test("MCP settings reviews tools, warns about local commands, and accepts a past
     await expect(allow).toBeChecked();
     await page.getByRole("button", { name: "Mark reviewed" }).click();
     await expect(page.getByText("Changed since you reviewed it. Still on.")).toHaveCount(0);
+    // The reviewed row can render before the server list finishes refreshing.
+    // Keyboard presses, unlike clicks, don't wait for an enabled control.
+    await expect(allow).toBeEnabled();
     await allow.press("Space");
     await expect(allow).not.toBeChecked();
+    await expect(allow).toBeEnabled();
     await allow.press("Space");
     await expect(allow).toBeChecked();
     await page.getByRole("button", { name: "Add server" }).click();

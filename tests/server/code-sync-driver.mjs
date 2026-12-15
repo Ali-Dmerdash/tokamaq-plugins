@@ -8,7 +8,7 @@ import { PACK_MAX_BYTES, packPath, packPrefix } from "../../plugins/code-sync/sr
 import { watchVersions } from "../../plugins/code-sync/src/client/lib/catch-up.ts";
 import { signedIn } from "./signed-in.mjs";
 import { installHookClient, prepare } from "./turn-functions.mjs";
-import { until } from "./code-sync-support.mjs";
+import { startProject, until } from "./code-sync-support.mjs";
 
 const h = await signedIn({ name: "code-sync", plugins: ["code", "code-sync"], prepare: addStorageAudit });
 const { ai, chat } = h.api;
@@ -31,7 +31,8 @@ const env = { TOKAMAQ_SYNC_MAX_FILE_BYTES: String(maxBytes) };
 
 try {
   const address = await h.serve("shared", { shared: true });
-  const owner = await h.connect(address, { token: h.ownerToken, local: true, env });
+  const token = await h.ownerDevice(address, "Project owner");
+  const owner = await h.connect(address, { token, local: true, attach: true, env });
   const ari = await h.signInMember(address, "Ari");
   const member = await h.connect(address, { token: ari.key, local: true, env });
 
@@ -147,7 +148,7 @@ async function fixture(name) {
 }
 
 async function start(owner, path) {
-  return owner.mutation(chat.threads.start, { text: "Work on the project", folder: { kind: "chosen", path } });
+  return startProject(chat, owner, path);
 }
 
 function failed(value, kind) {
@@ -768,7 +769,7 @@ async function deleteVersions(owner, member) {
 }
 
 async function largePack(member, address) {
-  const sender = await h.connect(address, { token: await h.ownerDevice(address, "Large pack sender"), local: true,
+  const sender = await h.connect(address, { token: await h.ownerDevice(address, "Large pack sender"), local: true, attach: true,
     env: { ...env, TOKAMAQ_SYNC_MAX_FILE_BYTES: "50000000" } });
   const project = await fixture("large-pack");
   const { args, folder } = await versionCopy(sender, member, project);
@@ -1034,7 +1035,7 @@ async function shareFiles(owner, member, address) {
   pass("catch-up 6: skipped and ignored paths keep the member's bytes");
   pass("catch-up 8: overlapping edits are saved locally while incoming bytes and unrelated staged work survive");
 
-  const largeOwner = await h.connect(address, { token: h.ownerToken, local: true,
+  const largeOwner = await h.connect(address, { token: await h.ownerDevice(address, "File types owner"), local: true, attach: true,
     env: { ...env, TOKAMAQ_SYNC_MAX_FILE_BYTES: "6000000" } });
   const types = await fixture("catch-up-file-types");
   for (const path of ["old-name", "deleted", "file-to-dir", "executable"])

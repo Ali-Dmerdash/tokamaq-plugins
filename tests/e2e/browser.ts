@@ -95,6 +95,15 @@ const { VITE_TOKAMAQ_HTTP: _http, VITE_TOKAMAQ_TOKEN: _token, ...hostedEnv } = e
 run(process.execPath, [...build, "--outDir", env.TOKAMAQ_E2E_WEB_ROOT], app, hostedEnv);
 run(process.execPath, [...build, "--outDir", env.TOKAMAQ_E2E_PREVIEW_DIR], app);
 
+// Unlike the hosted Server (web.rs), Vite preview serves index.html verbatim.
+// Match the root workspace's base so relative chunks and import-map URLs
+// resolve under /assets even when the browser starts on /p/<plugin>.
+const previewIndex = join(env.TOKAMAQ_E2E_PREVIEW_DIR, "index.html");
+const previewHtml = await readFile(previewIndex, "utf8");
+if (!previewHtml.includes("<base ")) {
+  await writeFile(previewIndex, previewHtml.replace("<head>", '<head>\n    <base href="/" />'));
+}
+
 const home = join(scratch, "home");
 await mkdir(home);
 const browserCache = process.platform === "darwin" ? join(homedir(), "Library/Caches")
