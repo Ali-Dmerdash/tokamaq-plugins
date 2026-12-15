@@ -24,7 +24,10 @@ function client(folder: (() => Promise<JsonValue>) | undefined, log: string[]) {
       return folder ? folder() : { failed: true, kind: "noMachine", data: null };
     },
   } as unknown as ClientTransport;
-  return new TokamaqClient(transport);
+  return new TokamaqClient(transport, {
+    action: async () => { throw new Error("unexpected legacy dispatch"); },
+    runner: { ...transport, device: async () => "local", action: (name, args) => transport.action!(name, args) },
+  });
 }
 
 async function sendOnce(folder: (() => Promise<JsonValue>) | undefined) {

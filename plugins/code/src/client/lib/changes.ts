@@ -11,7 +11,7 @@ import { state } from "@tokamaq/sdk/client";
 import type { MessageProps } from "plugin:chat/client";
 import { api } from "../../server/_generated/api";
 import { BEFORE_NOT_SAVED } from "../../shared/text";
-import { onRunner, runnerMissing, watchRunnerFocus, windowClient } from "./runner";
+import { onRunner, runnerCache, runnerMissing, watchRunnerFocus, windowClient } from "./runner";
 
 /** The fields of `ai`'s turn rows that `code` reads. */
 interface TurnRow {
@@ -81,7 +81,7 @@ function numbered(rows: readonly TurnRow[]): NumberedTurn[] {
  * query each would flood the connection's bounded event queue and the server
  * would close it.
  */
-const turnLists = new Map<string, Promise<readonly NumberedTurn[]>>();
+const turnListsFor = runnerCache(() => new Map<string, Promise<readonly NumberedTurn[]>>());
 
 /** The thread's turns, oldest first, numbered from 1. */
 export function turnsOf(
@@ -89,10 +89,12 @@ export function turnsOf(
   threadId: string,
   { fresh = false } = {},
 ): Promise<readonly NumberedTurn[]> {
+  const turnLists = turnListsFor(client);
   const cached = turnLists.get(threadId);
   if (cached && !fresh) return cached;
   const list = client.query(ai.turns.list, { threadId }).then(numbered);
   turnLists.set(threadId, list);
+  if (turnLists.size > 32) turnLists.delete(turnLists.keys().next().value!);
   // A failed answer is not kept: the next reader asks again.
   list.catch(() => turnLists.get(threadId) === list && turnLists.delete(threadId));
   return list;
@@ -124,10 +126,13 @@ export async function oneAtATime<T>(ask: () => Promise<T>): Promise<T> {
 }
 
 /** Changes by reply and reply status: a finished reply is read once, a later status reads again. */
-const changes = state<Readonly<Record<string, ReplyChange | null>>>({});
-const requested = new Set<string>();
+const changesFor = runnerCache(() => ({
+  changes: state<Readonly<Record<string, ReplyChange | null>>>({}),
+  requested: new Set<string>(),
+}));
 
 async function load(client: TokamaqClient, key: string, threadId: Id<"threads">, replyId: string) {
+  const { changes, requested } = changesFor(client);
   const turn = await turnOf(client, threadId, replyId).catch(() => undefined);
   const change = turn
     ? await oneAtATime(() =>
@@ -160,6 +165,7 @@ export function changeOf(props: MessageProps): ReplyChange | null | undefined {
   const client = windowClient();
   if (!client || props.message.status === "streaming" || props.message.status === "queued") return undefined;
   if (runnerMissing(client)) return null;
+  const { changes, requested } = changesFor(client);
   const key = `${props.message._id}:${props.message.status}`;
   if (!requested.has(key)) {
     requested.add(key);
@@ -185,24 +191,25 @@ export function openReview(threadId: string, turnId?: string): void {
  * Each open thread's branch, as last read; null in a folder without Git. The
  * layout control and the panel show only when there is a branch.
  */
-const branches = state<Readonly<Record<string, string | null>>>({});
+const branchesFor = runnerCache(() => state<Readonly<Record<string, string | null>>>({}));
 
 export function branchOf(threadId: string): string | null | undefined {
   const client = windowClient();
-  return client && runnerMissing(client) ? null : branches()[threadId];
+  return client && !runnerMissing(client) ? branchesFor(client)()[threadId] : null;
 }
 
 /** How often a visible window reads the branch again, besides when it gets focus or is shown. */
 const BRANCH_POLL_MS = 3000;
 
 /** One reader per thread, however many chips show it. */
-const followers = new Map<string, { count: number; stop: () => void }>();
+const followersFor = runnerCache(() => new Map<string, { count: number; stop: () => void }>());
 
 /**
  * Keeps the thread's branch current while the returned stop is not called:
  * now, every few seconds while the window is visible, and when it is shown or focused.
  */
 export function followBranch(client: TokamaqClient, threadId: Id<"threads">): () => void {
+  const followers = followersFor(client);
   const existing = followers.get(threadId);
   if (existing) existing.count++;
   else followers.set(threadId, { count: 1, stop: startFollowing(client, threadId) });
@@ -215,6 +222,7 @@ export function followBranch(client: TokamaqClient, threadId: Id<"threads">): ()
 }
 
 function startFollowing(client: TokamaqClient, threadId: Id<"threads">): () => void {
+  const branches = branchesFor(client);
   let active = true;
   let reading = false;
   let timer: ReturnType<typeof setTimeout> | undefined;

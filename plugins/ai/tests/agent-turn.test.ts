@@ -379,6 +379,24 @@ test("launch redaction preserves ordinary settings and session ids", () => {
   expect(sessionChanged).toHaveBeenCalledWith("session-1-true");
 });
 
+test("the Runner redacts split local paths and withholds raw command reports before publication", () => {
+  const text = vi.fn(), tool = vi.fn(), thinking = vi.fn();
+  const output = privateReports({
+    text, tool, sessionChanged: vi.fn(), thinking, plan: vi.fn(),
+    tasks: vi.fn(), helper: vi.fn(), usage: vi.fn(),
+  }, undefined, undefined, "C:\\private\\project");
+  output.reports.text("Changed C:\\priv");
+  output.reports.text("ate\\project\\index.ts");
+  output.reports.thinking("Inspected C:/private/project/index.ts");
+  output.reports.tool({ id: "local", kind: "command", state: "done", title: "cat .env", detail: "private raw output" });
+  output.finish();
+  expect(text.mock.calls.flat().join("")).toBe("Changed [redacted]\\index.ts");
+  expect(thinking.mock.calls.flat().join("")).toBe("Inspected [redacted]/index.ts");
+  expect(tool).toHaveBeenCalledWith({
+    id: expect.stringMatching(/^[a-f0-9]{64}$/), kind: "command", state: "done", title: "Command",
+  });
+});
+
 test("turn credentials are redacted across split reports and hidden in step keys", () => {
   const token = "a".repeat(64), grant = "b".repeat(64);
   const text = vi.fn(), tool = vi.fn();

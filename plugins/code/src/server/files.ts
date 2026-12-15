@@ -1,12 +1,12 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { action, v, type CallerActionContext } from "@tokamaq/sdk";
+import { runner, v, type CallerActionContext } from "@tokamaq/sdk";
 import { detectLanguage, parseDiffChangedLines } from "../shared/files";
-import { resolveThreadRepos } from "./repos";
+import { readRepoFile, resolveRepoFile } from "../local/files";
+import { resolveThreadRepos, resolveThreadRoots } from "./repos";
 
 const MAX_FILES_PER_REPO = 2500;
-const MAX_READ_BYTES = 512 * 1024;
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "target", ".next", ".turbo", ".cache", "build"]);
 
 export type FileEntry = {
@@ -138,8 +138,7 @@ async function listRepoFiles(
   return { files, modifiedCount: files.filter((f) => f.modified).length };
 }
 
-export const tree = action({
-  on: "caller",
+export const tree = runner.action({
   args: { threadId: v.id("threads") },
   async handler(ctx, { threadId }): Promise<{ repos: RepoTree[] }> {
     const attached = await resolveThreadRepos(ctx, threadId);
@@ -153,62 +152,41 @@ export const tree = action({
   },
 });
 
-export const read = action({
-  on: "caller",
-  args: { threadId: v.id("threads"), repoPath: v.string(), filePath: v.string() },
-  async handler(ctx, { threadId, repoPath, filePath }): Promise<ReadFileResult> {
-    const attached = await resolveThreadRepos(ctx, threadId);
-    const normalizedRepo = repoPath.replace(/[\\/]+$/, "");
-    const repo = attached.find((r) => r.path === normalizedRepo);
-    if (!repo) throw new Error("Repository is not attached to this thread.");
+const fileArgs = { threadId: v.id("threads"), repoPath: v.string(), filePath: v.string() };
 
-    const resolvedRoot = path.resolve(repo.path);
-    const resolvedFile = path.resolve(resolvedRoot, filePath);
-    if (resolvedFile !== resolvedRoot && !resolvedFile.startsWith(resolvedRoot + path.sep)) {
-      throw new Error("Path escapes the repository folder.");
-    }
+async function attachedRoot(ctx: CallerActionContext, { threadId, repoPath }: { threadId: import("@tokamaq/sdk").Id<"threads">; repoPath: string }) {
+  const root = (await resolveThreadRoots(ctx, threadId)).find((candidate) => candidate.path === repoPath);
+  if (!root) throw new Error("Repository is not attached to this thread.");
+  return root;
+}
 
-    const handle = await fs.open(resolvedFile, "r");
-    let content = "";
-    let truncated = false;
-    let binary = false;
-    try {
-      const stat = await handle.stat();
-      truncated = stat.size > MAX_READ_BYTES;
-      const toRead = Math.min(stat.size, MAX_READ_BYTES);
-      const buffer = Buffer.alloc(toRead);
-      const { bytesRead } = await handle.read(buffer, 0, toRead, 0);
-      const slice = buffer.subarray(0, bytesRead);
-      if (slice.includes(0)) {
-        binary = true;
-      } else {
-        content = slice.toString("utf8");
-      }
-    } finally {
-      await handle.close();
-    }
-
-    let changedLines: number[] = [];
-    if (repo.isGit && !binary) {
-      const diffOut = await runGit(ctx, repo.path, ["diff", "-U0", "--", filePath]);
-      if (diffOut) changedLines = parseDiffChangedLines(diffOut);
-    }
-
+export const read = runner.action({
+  args: fileArgs,
+  async handler(ctx, input): Promise<ReadFileResult> {
+    const repo = await attachedRoot(ctx, input);
     return {
       repoName: repo.name,
       repoPath: repo.path,
-      filePath,
-      language: detectLanguage(filePath),
-      content,
-      changedLines,
-      truncated,
-      binary,
+      filePath: input.filePath,
+      language: detectLanguage(input.filePath),
+      ...await readRepoFile(repo.path, input.filePath),
+      changedLines: [],
     };
   },
 });
 
-export const grammar = action({
-  on: "caller",
+/** Diff annotations are optional. A slow or missing Git process cannot hold up the file. */
+export const changedLines = runner.action({
+  args: fileArgs,
+  async handler(ctx, input): Promise<number[]> {
+    const repo = await attachedRoot(ctx, input);
+    await resolveRepoFile(repo.path, input.filePath);
+    const diff = await runGit(ctx, repo.path, ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "-U0", "--", input.filePath]);
+    return diff ? parseDiffChangedLines(diff) : [];
+  },
+});
+
+export const grammar = runner.action({
   args: { language: v.string() },
   async handler(_ctx, { language }): Promise<{ base64: string } | null> {
     const url = GRAMMAR_URLS[language];

@@ -1,4 +1,4 @@
-import { action, fail, isFailure, mutation, query, v } from "@tokamaq/sdk";
+import { server, fail, isFailure, v } from "@tokamaq/sdk";
 import { api as proxy } from "plugin:agent-proxy/server";
 import { profilesUsing, subscriptionRemoved, type ProfileUse } from "./profile-uses";
 
@@ -17,35 +17,35 @@ const isIdOf = (table: Kind, value: string) =>
 const gone = (what: "subscription" | "account") => fail("NotFound", { message: `That ${what} is gone.` });
 
 /** Starts a sign-in whose account joins subscription `id`; finish it with `subscriptions:finishSignIn`. */
-export const addAccount = action({
+export const addAccount = server.action({
   args: { id: v.string() },
   handler: async (ctx, args) =>
     isIdOf("subscriptions", args.id) ? ctx.use(proxy).addAccount(args) : gone("subscription"),
 });
 
 /** Starts a sign-in for one signed-out account (`id` of an account); any other account is refused. */
-export const signInAccount = action({
+export const signInAccount = server.action({
   args: { id: v.string() },
   handler: async (ctx, args) =>
     isIdOf("accounts", args.id) ? ctx.use(proxy).signInAccount(args) : gone("account"),
 });
 
 /** Signs one provider account out; its login is deleted on the server. */
-export const signOut = mutation({
+export const signOut = server.mutation({
   args: { id: v.string() },
   handler: async (ctx, args) =>
     isIdOf("accounts", args.id) ? ctx.use(proxy).signOutAccount(args) : gone("account"),
 });
 
 /** Reads the plan, the accounts' details and the models again. */
-export const checkAgain = action({
+export const checkAgain = server.action({
   args: { id: v.string() },
   handler: async (ctx, args) =>
     isIdOf("subscriptions", args.id) ? ctx.use(proxy).checkAgain(args) : gone("subscription"),
 });
 
 /** The profiles that hold subscription `id`: the details' "Used by" and the remove dialog. */
-export const usedBy = query({
+export const usedBy = server.query({
   args: { id: v.string() },
   handler: async (ctx, { id }): Promise<ProfileUse[]> =>
     isIdOf("subscriptions", id) ? profilesUsing(ctx, id) : [],
@@ -57,7 +57,7 @@ export const usedBy = query({
  * throw on failure: a throw rolls back the removal in agent-proxy too, while a
  * returned failure might not. One returned anyway is passed on, not dropped.
  */
-export const remove = mutation({
+export const remove = server.mutation({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {
     if (!isIdOf("subscriptions", id)) return gone("subscription");

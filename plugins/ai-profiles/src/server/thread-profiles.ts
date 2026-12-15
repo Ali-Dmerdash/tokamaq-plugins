@@ -1,23 +1,25 @@
 import {
-  createFunctions,
+  createServer,
   createHook,
+  provide,
   fail,
   type ArgsOf,
   type Id,
-  type ModelFromSchema,
+  type ModelForPlacement,
   type MutationContext,
   type QueryContext,
   v,
 } from "@tokamaq/sdk";
 import type { SubscriptionView } from "plugin:agent-proxy/server";
 import { api as chat } from "plugin:chat/server";
+import { threadDeletedServer } from "plugin:chat/contracts";
 import { tables } from "plugin:chat/tables";
 import { enabledOf, own, subscriptionsOf } from "./profiles";
 import schema from "./schema";
 
-const { mutation, query } = createFunctions(schema);
+const { mutation, query, internalMutation } = createServer(schema);
 const hook = createHook(schema);
-type Model = ModelFromSchema<typeof schema>;
+type Model = ModelForPlacement<typeof schema, "server">;
 type Reader = QueryContext<Model> | MutationContext<Model>;
 type Thread = Id<"chat.threads">;
 const threadRef = v.ref(tables.threads);
@@ -33,6 +35,18 @@ const assignedTo = (ctx: Reader, thread: Thread) =>
     .query("threadProfiles")
     .withIndex("by_thread", (q) => q.eq("thread", thread))
     .first();
+
+// A profile survives deletion of a thread. Remove only its binding, in the
+// same transaction, before Chat deletes the target of the strict reference.
+export const detachProfile = provide(threadDeletedServer, {
+  after: internalMutation({
+    args: { threadId: v.string() },
+    handler: async (ctx, { threadId }) => {
+      const binding = await assignedTo(ctx, threadId as Thread);
+      if (binding) await ctx.db.delete(binding._id);
+    },
+  }),
+});
 
 /** Only the person who owns the profile can see the thread's pick. */
 export const selection = query({

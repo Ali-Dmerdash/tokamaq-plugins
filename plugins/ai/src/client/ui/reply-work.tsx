@@ -1,32 +1,42 @@
-import { For, Show, type Accessor } from "solid-js";
+import { For, Show, createSignal, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { TokamaqClient } from "@tokamaq/sdk";
 import { useClient, useQuery } from "@tokamaq/sdk/client";
-import { Collapsible, Icon, Row, StatusIcon, icons } from "@tokamaq/ui";
-import { showThread, type MessageProps } from "plugin:chat/client";
+import { Button, Collapsible, Icon, StatusIcon, icons } from "@tokamaq/ui";
+import type { MessageProps } from "plugin:chat/client";
 import { api } from "../../server/_generated/api";
-import { AgentMark } from "./agent-mark";
-import { kinds } from "../lib/kinds";
+import { historyIcon } from "../lib/icons";
 import {
   actions,
   clock,
-  doingParts,
   duration,
+  liveHead,
+  settledTasks,
+  thought,
   useClock,
   useTurn,
-  usageLine,
   type Helper,
-  type Step,
   type Turn,
 } from "../lib/replies";
-import { Spinning } from "./spinning";
+import { AgentMark } from "./agent-mark";
+import { DelegatedGroup, DelegatedResults } from "./delegated";
+import { MotionPanel } from "./motion-panel";
+import { AllSteps, StepRow, elapsed } from "./steps";
 
 /**
- * The agent's work, above the reply's text: thinking as a quiet line, the
- * actions line that folds every step into one row ("Worked · 5 actions"),
- * and one folded row per helper agent. Commands never become messages of
- * their own (Paper "Stage · thread": the folded work line; "Thread ideas",
- * option A). What a folded part opens to is read only while it is open.
+ * The agent's work, above the reply's text, across the thread column (Paper
+ * "Flow · AI turns & delegation (proposal)").
+ *
+ * While the turn runs, a thin spine runs down from the agent's mark: a fold
+ * for earlier steps, the last few steps, the agent's own helpers and the
+ * tasks it delegated, then the live head (what is happening now, and the
+ * turn's clock). While the agent thinks, the end of its thinking streams in
+ * under the head. Once the turn ends, the work settles into one quiet summary
+ * line ("Thought 14s · 6 actions · 2 delegated", the total time) that opens
+ * to the thinking and every step, with a half row per delegated task.
+ *
+ * Commands never become messages of their own. What a folded part opens to is
+ * read only while it is open. Every motion is `motion-safe`.
  */
 export function ReplyWork(props: MessageProps): JSX.Element {
   const client = useClient();
@@ -34,213 +44,314 @@ export function ReplyWork(props: MessageProps): JSX.Element {
   return (
     <Show when={turn()}>
       {(t) => (
-        <div class="flex flex-col items-start gap-2">
-          <Show when={t().hasThinking}>
-            <Thinking client={client} turnId={t()._id} />
+        <div data-part="work" class="flex w-full max-w-thread flex-col">
+          <Show when={live(t())} fallback={<SettledWork client={client} turn={t} />}>
+            <LiveWork client={client} turn={t} />
           </Show>
-          <ActionsLine client={client} turn={t} />
-          <For each={t().helpers} keyed={(helper) => helper._id}>
-            {(helper) => <HelperRow client={client} helper={helper()} agentId={t().agent.id} />}
-          </For>
-          <For each={t().delegated} keyed={(task) => task._id}>
-            {(task) => <DelegatedRow task={task()} />}
-          </For>
         </div>
       )}
     </Show>
   );
 }
 
-/**
- * A folded block of the turn's work: a 32 px line on the tray, at least 360
- * wide (Paper's work line), that opens in place and grows to fit what it
- * opens to, up to the reading width. A closed panel leaves the page, and its
- * reads with it.
- */
-function Folded(props: { children: JSX.Element }): JSX.Element {
+function live(turn: Turn): boolean {
+  return turn.state === "running" || turn.state === "waiting";
+}
+
+/** The spine's lane: 16 wide like the agent's mark above it, its 2 px line centred under the mark. */
+function Spine(): JSX.Element {
   return (
-    <div class="w-fit max-w-read min-w-fold rounded-sm bg-hover">
-      <Collapsible.Root class="flex flex-col">{props.children}</Collapsible.Root>
+    <span
+      aria-hidden="true"
+      class="pointer-events-none absolute start-0 top-0 bottom-8 flex w-4 justify-center"
+    >
+      <span class="h-full border-s-2 border-edge-soft" />
+    </span>
+  );
+}
+
+function LiveWork(props: { client: TokamaqClient; turn: Accessor<Turn> }): JSX.Element {
+  const turn = () => props.turn();
+  const now = useClock(() => true);
+  /** Every step, opened from the fold or the live head's chevron; the recent rows step aside meanwhile. */
+  const [open, setOpen] = createSignal(false);
+  const recent = () => turn().recentSteps ?? [];
+  const running = () => (turn().current?.type === "tool" ? 1 : 0);
+  const earlier = () => Math.max(0, (turn().actions ?? 0) - recent().length - running());
+  const delegating = () => turn().delegated.length > 0;
+  const head = () => liveHead(turn());
+  return (
+    <div class="flex flex-col">
+      <div class="relative flex flex-col">
+        <Spine />
+        <Collapsible.Root open={open()} onOpenChange={setOpen}>
+          <Show
+            when={delegating()}
+            fallback={
+              <Show when={earlier() > 0}>
+                <div class="ps-4">
+                  <Collapsible.Trigger variant="quiet" lead={<Icon path={icons.more} size={12} />}>
+                    <span class="text-label text-ink-3">
+                      {earlier()} earlier {earlier() === 1 ? "step" : "steps"}
+                    </span>
+                  </Collapsible.Trigger>
+                </div>
+              </Show>
+            }
+          >
+            <Show when={turn().hasThinking || (turn().actions ?? 0) > 0}>
+              <div class="ps-4">
+                <Collapsible.Trigger variant="quiet" lead={<Icon path={historyIcon} size={12} />}>
+                  <SummaryWords turn={turn()} delegated={false} />
+                </Collapsible.Trigger>
+              </div>
+            </Show>
+          </Show>
+          <MotionPanel>
+            <WorkPanel client={props.client} turn={turn()} now={now()} thinking={delegating()} />
+          </MotionPanel>
+        </Collapsible.Root>
+        <Show when={!open() && !delegating() && recent().length > 0}>
+          <ul aria-label="Recent actions" class="flex flex-col">
+            <For each={recent()} keyed={(step) => step._id}>
+              {(step) => <StepRow step={step()} now={now()} />}
+            </For>
+          </ul>
+        </Show>
+        <Helpers client={props.client} turn={turn()} />
+        <Show when={delegating()}>
+          <DelegatedGroup delegated={turn().delegated} />
+        </Show>
+        <span aria-hidden="true" class="h-1" />
+        <LiveHead turn={turn()} now={now()} head={head()} open={open()} onToggle={() => setOpen(!open())} />
+      </div>
+      <ThoughtPreview
+        text={turn().thinkingTail}
+        shown={head().verb === "Thinking" && !!turn().thinkingTail}
+      />
     </div>
   );
 }
 
-/** Text a folded row opens to: thinking, a helper's answer; empty until read. */
-function FoldedText(props: { text: string | null | undefined }): JSX.Element {
-  return <p class="px-3 pb-2 text-row break-words whitespace-pre-wrap text-ink-3">{props.text ?? ""}</p>;
-}
-
-/** Thinking: a quiet line with no fill, so it does not weigh as much as the work. */
-function Thinking(props: { client: TokamaqClient; turnId: Turn["_id"] }): JSX.Element {
+/**
+ * One line that always says what is happening (Paper Notes, "02 · Live head"):
+ * the state's icon on the spine, the verb in ink and its detail, the turn's
+ * clock, and a chevron that opens every step.
+ */
+function LiveHead(props: {
+  turn: Turn;
+  now: number;
+  head: ReturnType<typeof liveHead>;
+  open: boolean;
+  onToggle: () => void;
+}): JSX.Element {
   return (
-    <Collapsible.Root class="flex w-full max-w-read flex-col">
-      <Collapsible.Trigger variant="quiet" lead={<Icon path={icons.more} />} class="w-fit">
-        <span class="text-label">Thinking</span>
-      </Collapsible.Trigger>
-      <Collapsible.Panel>
-        <ThinkingText client={props.client} turnId={props.turnId} />
-      </Collapsible.Panel>
-    </Collapsible.Root>
+    <div data-part="live-head" class="flex h-8 min-w-0 items-center gap-2">
+      <span class="flex w-4 shrink-0 justify-center text-ink">
+        <StatusIcon
+          status={props.head.status}
+          {...(props.head.status === "running" && { label: props.head.verb })}
+        />
+      </span>
+      <span class="shrink-0 text-row font-medium text-ink">{props.head.verb}</span>
+      <span class="flex min-w-0 flex-1 items-center gap-2">
+        <Show when={props.head.detail}>
+          {(detail) => (
+            <span class={["min-w-0 truncate text-ink-2", props.head.mono ? "text-data" : "text-row"]}>
+              {detail()}
+            </span>
+          )}
+        </Show>
+        <Show when={props.head.subject}>
+          {(subject) => <code class="min-w-0 truncate text-data text-ink-2">{subject()}</code>}
+        </Show>
+      </span>
+      <span class="shrink-0 text-data text-ink-3 tabular-nums">
+        {clock(props.now - props.turn.startedAt)}
+      </span>
+      <Show when={(props.turn.actions ?? 0) > 0}>
+        <Button
+          variant="bare"
+          icon={icons.chevronDown}
+          label={props.open ? "Hide all steps" : "Show all steps"}
+          aria-expanded={props.open ? "true" : "false"}
+          onClick={() => props.onToggle()}
+        />
+      </Show>
+    </div>
   );
-}
-
-/** Mounted only while Thinking is open, so the thinking is read only then. */
-function ThinkingText(props: { client: TokamaqClient; turnId: Turn["_id"] }): JSX.Element {
-  const text = useQuery(props.client, api.turns.thinking, () => ({ turnId: props.turnId }));
-  return <FoldedText text={text.data()} />;
 }
 
 /**
- * "Worked  14 actions  1m 12s" once the turn has ended; while it runs, the
- * step in progress and its clock ("Running  pnpm test auth  0:04", the
- * command in mono). Opens to one row per step. Hidden for a finished turn
- * that took no step.
+ * The end of the agent's thinking while it thinks: two lines under the live
+ * head, the newest words still faint, the oldest dissolving at the top as new
+ * text pushes them up. It eases open when thinking starts and closed when the
+ * agent moves on; with reduced motion it just appears and goes.
  */
-function ActionsLine(props: { client: TokamaqClient; turn: Accessor<Turn> }): JSX.Element {
-  const turn = () => props.turn();
-  const running = () => turn().state === "running";
-  const now = useClock(running);
-  const count = () => turn().actions ?? 0;
-  const current = () => {
-    const step = turn().current;
-    return step ? doingParts(step) : undefined;
+function ThoughtPreview(props: { text: string | undefined; shown: boolean }): JSX.Element {
+  const parts = () => {
+    const text = props.text ?? "";
+    const words = text.split(" ");
+    const cut = Math.max(0, words.length - 4);
+    return { settled: words.slice(0, cut).join(" "), fresh: words.slice(cut).join(" ") };
   };
   return (
-    <Show when={running() || count() > 0}>
-      <Folded>
-        <Collapsible.Trigger
-          lead={running() ? <Spinning /> : <Icon path={icons.done} />}
-          trail={
-            <Show when={running()} fallback={duration((turn().finishedAt ?? now()) - turn().startedAt)}>
-              {clock(now() - (turn().current?.startedAt ?? turn().startedAt))}
-            </Show>
-          }
-        >
-          <Show
-            when={running()}
-            fallback={
-              <>
-                <span class="text-ink-2">Worked</span>{" "}
-                <span class="text-label text-ink-3">{actions(count())}</span>
-              </>
-            }
-          >
-            <span class="shrink-0 font-medium text-ink">{current()?.verb ?? "Working"}</span>{" "}
-            <Show when={current()?.detail}>
-              {(detail) => <span class="min-w-0 truncate text-data text-ink-3">{detail()}</span>}
-            </Show>
-          </Show>
-        </Collapsible.Trigger>
-        <Collapsible.Panel>
-          <Steps client={props.client} turnId={turn()._id} now={now()} />
-        </Collapsible.Panel>
-      </Folded>
-    </Show>
+    <div
+      aria-hidden="true"
+      data-part="live-thought"
+      class={[
+        "overflow-hidden ps-6 motion-safe:transition-all motion-safe:duration-300",
+        props.shown ? "h-10 opacity-100" : "h-0 opacity-0",
+      ]}
+    >
+      <p class="flex h-10 flex-col justify-end text-row text-ink-3 mask-t-from-70%">
+        <span class="break-words">
+          {parts().settled} <span class="text-ink-3/60">{parts().fresh}</span>
+          <span class="text-ink"> ▍</span>
+        </span>
+      </p>
+    </div>
   );
 }
 
-/** The opened actions line's rows; mounted only while it is open, so the steps are read only then. */
-function Steps(props: { client: TokamaqClient; turnId: Turn["_id"]; now: number }): JSX.Element {
-  const steps = useQuery(props.client, api.turns.steps, () => ({ turnId: props.turnId }));
+/** "Thought 9s · 6 actions · 2 delegated": the parts the turn has, the first one brighter. */
+function SummaryWords(props: { turn: Turn; delegated: boolean }): JSX.Element {
+  const parts = () => {
+    const turn = props.turn;
+    return [
+      ...(turn.hasThinking ? [thought(turn.thinkingMs)] : []),
+      ...((turn.actions ?? 0) > 0 ? [actions(turn.actions ?? 0)] : []),
+      ...(props.delegated && turn.delegated.length > 0
+        ? [`${settledTasks(turn.delegated).length} delegated`]
+        : []),
+    ];
+  };
   return (
-    <ul aria-label="Actions" class="flex flex-col pb-1">
-      <For each={steps.data()?.steps ?? []} keyed={(step) => step._id}>
-        {(step) => <StepRow step={step()} now={props.now} />}
+    <span class="min-w-0 truncate text-label">
+      <For each={parts()}>
+        {(part, index) => (
+          <>
+            <Show when={index() > 0}>
+              <span class="text-ink-3"> · </span>
+            </Show>
+            <span class={index() === 0 ? "text-ink-2" : "text-ink-3"}>{part}</span>
+          </>
+        )}
       </For>
-    </ul>
+    </span>
   );
 }
 
-/** One step: its kind, what it touched, and its detail ("+6 −2") or its time (Paper's lane rows). */
-function StepRow(props: { step: Step; now: number }): JSX.Element {
-  const step = () => props.step;
+/** What an opened summary shows: the thinking (when asked for), then every step. */
+function WorkPanel(props: {
+  client: TokamaqClient;
+  turn: Turn;
+  now: number;
+  thinking: boolean;
+}): JSX.Element {
   return (
-    <li class="flex h-8 items-center gap-2 ps-2 pe-3">
-      <span class="flex w-4 shrink-0 justify-center text-ink-3">
-        <StepIcon step={step()} />
-      </span>
-      <span class="min-w-0 flex-1 truncate text-data text-ink-2">{step().title}</span>
-      <span class="shrink-0 text-data text-ink-3">{step().detail ?? elapsed(step(), props.now)}</span>
-    </li>
+    <div class="flex flex-col">
+      <Show when={props.thinking && props.turn.hasThinking}>
+        <ThinkingText client={props.client} turnId={props.turn._id} />
+      </Show>
+      <Show when={(props.turn.actions ?? 0) > 0}>
+        <AllSteps client={props.client} turnId={props.turn._id} now={props.now} />
+      </Show>
+    </div>
   );
 }
 
-function StepIcon(props: { step: Step }): JSX.Element {
-  if (props.step.state === "running") return <StatusIcon status="running" size={12} />;
-  if (props.step.state === "failed") return <StatusIcon status="failed" size={12} />;
-  return <Icon path={kinds[props.step.kind ?? "other"].icon} size={12} />;
+/** The whole thinking, mounted only while opened, so it is read only then. */
+function ThinkingText(props: { client: TokamaqClient; turnId: Turn["_id"] }): JSX.Element {
+  const text = useQuery(props.client, api.turns.thinking, () => ({ turnId: props.turnId }));
+  return (
+    <p class="ps-12 pe-2 pt-1 pb-2 text-row break-words whitespace-pre-wrap text-ink-3">
+      {text.data() ?? ""}
+    </p>
+  );
 }
 
-/** A step's time: final once it ended, a running clock before. */
-function elapsed(step: { startedAt: number; finishedAt?: number }, now: number): string {
-  return step.finishedAt === undefined
-    ? clock(now - step.startedAt)
-    : duration(step.finishedAt - step.startedAt);
+/**
+ * A finished turn's work (Paper artboard 4): one quiet summary line with the
+ * total time, opening to the thinking and every step, then the delegated
+ * tasks as half rows. Nothing shows for a turn that only replied.
+ */
+function SettledWork(props: { client: TokamaqClient; turn: Accessor<Turn> }): JSX.Element {
+  const turn = () => props.turn();
+  const now = useClock(() => false);
+  const worked = () => turn().hasThinking || (turn().actions ?? 0) > 0 || turn().delegated.length > 0;
+  return (
+    <div class="flex flex-col motion-safe:transition-all motion-safe:duration-300 starting:opacity-0">
+      <Show when={worked()}>
+        <Collapsible.Root>
+          <Collapsible.Trigger
+            variant="quiet"
+            lead={<Icon path={historyIcon} size={12} />}
+            trail={duration((turn().finishedAt ?? turn().startedAt) - turn().startedAt)}
+          >
+            <SummaryWords turn={turn()} delegated />
+          </Collapsible.Trigger>
+          <MotionPanel>
+            <WorkPanel client={props.client} turn={turn()} now={now()} thinking />
+          </MotionPanel>
+        </Collapsible.Root>
+      </Show>
+      <Helpers client={props.client} turn={turn()} />
+      <Show when={turn().delegated.length > 0}>
+        <DelegatedResults delegated={turn().delegated} />
+      </Show>
+    </div>
+  );
 }
 
-/** One built-in helper agent, folded: its kind and task; opens to its answer. */
+/** The turn's built-in helper agents (a CLI's own subagents), each folded to its task. */
+function Helpers(props: { client: TokamaqClient; turn: Turn }): JSX.Element {
+  return (
+    <For each={props.turn.helpers} keyed={(helper) => helper._id}>
+      {(helper) => <HelperRow client={props.client} helper={helper()} agentId={props.turn.agent.id} />}
+    </For>
+  );
+}
+
+/** One built-in helper agent: its kind and task, its time; opens to its answer. */
 function HelperRow(props: { client: TokamaqClient; helper: Helper; agentId: string }): JSX.Element {
   const helper = () => props.helper;
   const now = useClock(() => helper().state === "running");
   return (
-    <Folded>
-      <Collapsible.Trigger
-        lead={
-          helper().state === "running" ? (
-            <Spinning />
-          ) : helper().state === "failed" ? (
-            <StatusIcon status="failed" />
-          ) : (
-            <AgentMark agentId={props.agentId} size={16} />
-          )
-        }
-        trail={elapsed(helper(), now())}
-      >
-        <span class="shrink-0 text-ink-2">{helper().name ?? "Helper"}</span>{" "}
-        <span class="min-w-0 truncate text-label text-ink-3">{helper().title}</span>
-      </Collapsible.Trigger>
-      <Collapsible.Panel>
-        <Show when={helper().hasText} fallback={<FoldedText text="No answer yet." />}>
-          <HelperText client={props.client} stepId={helper()._id} />
-        </Show>
-      </Collapsible.Panel>
-    </Folded>
+    <div class="ps-4 motion-safe:transition-all motion-safe:duration-300 starting:opacity-0">
+      <Collapsible.Root>
+        <Collapsible.Trigger
+          variant="quiet"
+          lead={
+            <Show
+              when={helper().state === "done"}
+              fallback={<StatusIcon status={helper().state === "failed" ? "failed" : "running"} size={12} />}
+            >
+              <AgentMark agentId={props.agentId} size={12} />
+            </Show>
+          }
+          trail={elapsed(helper(), now())}
+        >
+          <span class="shrink-0 text-label text-ink-2">{helper().name ?? "Helper"}</span>
+          <span class="min-w-0 truncate text-label text-ink-3">{helper().title}</span>
+        </Collapsible.Trigger>
+        <MotionPanel>
+          <Show
+            when={helper().hasText}
+            fallback={<p class="ps-12 pe-2 pb-2 text-row text-ink-3">No answer yet.</p>}
+          >
+            <HelperText client={props.client} stepId={helper()._id} />
+          </Show>
+        </MotionPanel>
+      </Collapsible.Root>
+    </div>
   );
 }
 
 /** Mounted only while a helper's row is open, so its answer is read only then. */
 function HelperText(props: { client: TokamaqClient; stepId: Helper["_id"] }): JSX.Element {
   const text = useQuery(props.client, api.turns.helper, () => ({ stepId: props.stepId }));
-  return <FoldedText text={text.data()} />;
-}
-
-
-function DelegatedRow(props: { task: Turn["delegated"][number] }): JSX.Element {
-  const task = () => props.task;
-  const lead = () => {
-    switch (task().state) {
-      case "starting":
-      case "running": return <StatusIcon status="running" {...(task().state === "starting" && { label: "Starting" })} />;
-      case "stopped": return <Icon path={icons.close} label="Stopped" />;
-      case "done": return <StatusIcon status="done" />;
-      case "failed": return <StatusIcon status="failed" />;
-    }
-  };
-  const usage = () => {
-    const reported = task().usage;
-    return reported && usageLine(reported);
-  };
-  const name = () => `${task().agent.name} task`;
   return (
-    <div class="density-dense w-fit min-w-fold max-w-read rounded-sm bg-hover" data-part="delegated-task">
-      <Show when={task().childThreadId} fallback={<Row lead={lead()} trail={usage()}>{name()}</Row>}>
-        {(threadId) => (
-          <Row as="button" onClick={() => showThread(threadId())} lead={lead()} trail={usage()}
-            aria-label={`Open ${name()}, ${task().state}${usage() ? `, ${usage()}` : ""}`}>
-            <span class="text-brand-text">{name()}</span>
-          </Row>
-        )}
-      </Show>
-    </div>
+    <p class="ps-12 pe-2 pb-2 text-row break-words whitespace-pre-wrap text-ink-3">{text.data() ?? ""}</p>
   );
 }

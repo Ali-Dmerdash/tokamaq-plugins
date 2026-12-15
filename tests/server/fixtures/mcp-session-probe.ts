@@ -1,7 +1,7 @@
-import { httpAction, v } from "@tokamaq/sdk";
+import { httpAction, runner, v } from "@tokamaq/sdk";
 import { internal } from "./_generated/internal";
 import { activeHubCount } from "./hub";
-import { action, internalQuery, mutation, query } from "./functions";
+import { internalQuery, mutation, query } from "./functions";
 
 export const count = query({
   args: { turnId: v.string() },
@@ -49,16 +49,14 @@ export const sessionOwner = mutation({
   },
 });
 
-export const grantOnce = action({
-  on: "caller",
+export const grantOnce = runner.action({
   args: { threadId: v.id("threads") },
   async handler(ctx) {
     return ctx.callerGrant.mint(2_000);
   },
 });
 
-export const fullGrants = action({
-  on: "caller",
+export const fullGrants = runner.action({
   args: { threadId: v.id("threads") },
   async handler(ctx) {
     for (let i = 0; i < 64; i++) {
@@ -69,4 +67,4 @@ export const fullGrants = action({
   },
 });
 
-export const hubs = action({ on: "caller", handler: () => activeHubCount() });
+export const hubs = runner.action({ handler: () => activeHubCount() });

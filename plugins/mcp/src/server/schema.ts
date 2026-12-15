@@ -1,4 +1,4 @@
-import { defineSchema, defineTable, v } from "@tokamaq/sdk";
+import { schema, table, v } from "@tokamaq/sdk";
 
 export const tool = v.object({
   name: v.string(),
@@ -6,16 +6,20 @@ export const tool = v.object({
   kind: v.union(v.literal("query"), v.literal("mutation"), v.literal("action")),
 });
 
-export default defineSchema({
-  oauthReturns: defineTable({
+export default schema({
+  oauthReturns: table({
     hash: v.string(),
     member: v.string(),
     device: v.string(),
     expiresAt: v.number(),
     sealed: v.optional(v.string()),
     used: v.optional(v.boolean()),
-  }).index("by_hash", ["hash"]).index("by_owner", ["member", "device"]).index("by_expiry", ["expiresAt"]),
-  sessions: defineTable({
+  })
+    .index("by_hash", (f) => [f.hash])
+    .index("by_owner", (f) => [f.member, f.device])
+    .index("by_expiry", (f) => [f.expiresAt])
+    .server(),
+  sessions: table({
     hash: v.string(),
     id: v.optional(v.string()),
     grant: v.optional(v.string()),
@@ -24,31 +28,42 @@ export default defineSchema({
     turnId: v.string(),
     member: v.string(),
     device: v.string(),
-    folder: v.string(),
     tools: v.array(tool),
     expiresAt: v.number(),
-  }).index("by_hash", ["hash"]).index("by_expiry", ["expiresAt"]).index("by_turn", ["turnId"])
-    .index("by_id", ["id"]).index("by_owner_closed", ["member", "device", "closed"])
-    .index("by_member_thread", ["member", "threadId"]),
-  rules: defineTable({
+  })
+    .index("by_hash", (f) => [f.hash])
+    .index("by_expiry", (f) => [f.expiresAt])
+    .index("by_turn", (f) => [f.turnId])
+    .index("by_id", (f) => [f.id])
+    .index("by_owner_closed", (f) => [f.member, f.device, f.closed])
+    .index("by_member_thread", (f) => [f.member, f.threadId])
+    .server(),
+  rules: table({
     member: v.string(),
     scope: v.union(v.literal("plugin"), v.literal("function")),
     name: v.string(),
     enabled: v.boolean(),
-  }).index("by_member", ["member"]).index("by_rule", ["member", "scope", "name"]),
-  threadOverrides: defineTable({
+  })
+    .index("by_member", (f) => [f.member])
+    .index("by_rule", (f) => [f.member, f.scope, f.name])
+    .server(),
+  threadOverrides: table({
     member: v.string(),
     threadId: v.string(),
     kind: v.union(v.literal("server"), v.literal("plugin")),
     name: v.string(),
     enabled: v.boolean(),
-  }).index("by_member_thread", ["member", "threadId"])
-    .index("by_override", ["member", "threadId", "kind", "name"]),
-  calls: defineTable({
+  })
+    .index("by_member_thread", (f) => [f.member, f.threadId])
+    .index("by_override", (f) => [f.member, f.threadId, f.kind, f.name])
+    .server(),
+  calls: table({
     member: v.string(),
     sequence: v.optional(v.number()),
     turnId: v.string(),
     tool: v.string(),
     ok: v.boolean(),
-  }).index("by_member_sequence", ["member", "sequence"]),
+  })
+    .index("by_member_sequence", (f) => [f.member, f.sequence])
+    .server(),
 });

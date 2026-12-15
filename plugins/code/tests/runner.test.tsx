@@ -31,12 +31,15 @@ function fixture(name: string, count: number) {
     },
   })) as MessageProps[];
   const action = vi.fn<NonNullable<ClientTransport["action"]>>();
-  const client = new TokamaqClient({
-    action,
+  const transport: ClientTransport = {
     query: async () =>
       replies.map(({ message }) => ({ _id: message._id, replyId: message._id, state: "done" })),
     mutation: async () => null,
     subscribe: () => () => {},
+  };
+  const client = new TokamaqClient(transport, {
+    action: async () => { throw new Error("unexpected legacy dispatch"); },
+    runner: { ...transport, device: async () => "local", action: (name, input) => action(name, input) },
   });
 
   function mount(view: () => JSX.Element) {
@@ -122,6 +125,22 @@ test("a failed snapshot notice is requested on the next mount", async () => {
   await tick();
   expect(action).toHaveBeenCalledTimes(2);
   expect(second.root.textContent).toContain("Snapshot warning");
+});
+
+test("a second device never reuses a snapshot notice for the same shared reply", async () => {
+  vi.useFakeTimers();
+  const first = fixture("shared", 1);
+  first.action.mockResolvedValue({ warning: "First device only", omitted: [] });
+  const a = first.mount(() => <Notice threadId={first.threadId} message={first.replies[0]!.message} />);
+  await tick();
+  expect(a.root.textContent).toContain("First device only");
+  a.stop();
+  const second = fixture("shared", 1);
+  second.action.mockResolvedValue({ warning: "Second device only", omitted: [] });
+  const b = second.mount(() => <Notice threadId={second.threadId} message={second.replies[0]!.message} />);
+  await tick();
+  expect(b.root.textContent).toContain("Second device only");
+  expect(b.root.textContent).not.toContain("First device only");
 });
 
 test("a failed prune is retried and a successful prune is kept", async () => {

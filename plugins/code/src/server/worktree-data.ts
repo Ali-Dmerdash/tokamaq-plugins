@@ -1,11 +1,9 @@
-import { createFunctions, provide, v, type AuthContext, type DatabaseReader, type Id, type ModelFromSchema, type MutationContext, type Infer } from "@tokamaq/sdk";
-import { threadDeletedServer } from "plugin:chat/contracts";
-import { api as chat } from "plugin:chat/server";
-import { absoluteWorktreePath, joinWorktreePath, worktreePathKey, worktreeSlug, worktreeTarget } from "../shared/worktree-path";
+import { createRunner, v, type AuthContext, type DatabaseReader, type Id, type ModelForPlacement, type MutationContext, type Infer } from "@tokamaq/sdk";
+import { absoluteWorktreePath, worktreePathKey, worktreeSlug, worktreeTarget } from "../shared/worktree-path";
 import schema, { worktreeState } from "./schema";
 
-type Model = ModelFromSchema<typeof schema>;
-const { mutation, query, internalMutation } = createFunctions(schema);
+type Model = ModelForPlacement<typeof schema, "runner">;
+const { query, internalMutation } = createRunner(schema);
 const threadArgs = { threadId: v.id("threads") };
 const attempts = 8;
 
@@ -46,23 +44,22 @@ async function reserve(db: DatabaseReader<Model>, deviceId: string, seed: Seed) 
 }
 
 const beginArgs = {
-    text: v.string(), folderOrigin: v.string(), dataRoot: v.string(), repoRoot: v.string(),
+    ...threadArgs, text: v.string(), dataRoot: v.string(), repoRoot: v.string(),
     gitCommonDir: v.string(), digest: v.string(), prefix: v.string(), baseRef: v.string(), baseCommit: v.string(),
 };
 
-export const begin = mutation({
+export const begin = internalMutation({
   args: beginArgs,
   handler: (ctx, input) => beginWorktree(ctx, input),
 });
 
-export const beginTask = internalMutation({
-  args: beginArgs,
-  handler: (ctx, input) => beginWorktree(ctx, input, true),
-});
-
 const beginInput = v.object(beginArgs);
 
-async function beginWorktree(ctx: MutationContext<Model>, { text, folderOrigin, ...seed }: Infer<typeof beginInput>, delegated = false) {
+async function beginWorktree(
+  ctx: MutationContext<Model>,
+  { threadId, text, ...seed }: Infer<typeof beginInput>,
+) {
+  if (await callerRow(ctx.db, ctx.auth, threadId)) throw new Error("Thread already has a worktree.");
   if (![seed.dataRoot, seed.repoRoot, seed.gitCommonDir].every(absoluteWorktreePath) ||
       !/^[a-f0-9]{8}$/.test(seed.digest) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(seed.baseCommit) ||
       /[\0\r\n]/.test(seed.prefix) ||
@@ -71,19 +68,16 @@ async function beginWorktree(ctx: MutationContext<Model>, { text, folderOrigin, 
     throw new Error("Invalid worktree location or base commit.");
   const slug = worktreeSlug(text);
   const target = await reserve(ctx.db, ctx.auth.device.id, { ...seed, slug });
-  const started = await ctx.runMutation(delegated ? chat.startTask : chat.startThread, {
-    text, folderOrigin, folder: { kind: "chosen", path: joinWorktreePath(target.path, seed.prefix) },
-  });
   const row = {
     ...seed, ...target, slug,
-    threadId: started.threadId,
+    threadId,
     userId: ctx.auth.user.id,
     deviceId: ctx.auth.device.id,
     state: "provisioning" as const,
     createdAt: Date.now(),
   };
   await ctx.db.insert("worktrees", row);
-  return { ...started, row };
+  return row;
 }
 
 async function activeRow(db: DatabaseReader<Model>, auth: AuthContext, threadId: Id<"threads">, previousPath: string) {
@@ -92,7 +86,7 @@ async function activeRow(db: DatabaseReader<Model>, auth: AuthContext, threadId:
   return row;
 }
 
-export const update = mutation({
+export const update = internalMutation({
   args: { ...threadArgs, previousPath: v.string(), state: worktreeState },
   handler: async ({ db, auth }, { threadId, previousPath, state }) => {
     const row = await activeRow(db, auth, threadId, previousPath);
@@ -101,21 +95,18 @@ export const update = mutation({
   },
 });
 
-export const retry = mutation({
+export const retry = internalMutation({
   args: { ...threadArgs, previousPath: v.string() },
   handler: async (ctx, { threadId, previousPath }) => {
     const row = await activeRow(ctx.db, ctx.auth, threadId, previousPath);
     if (row.state !== "provisioning") throw new Error("This worktree has already been created.");
     const target = await reserve(ctx.db, row.deviceId, row);
-    await ctx.runMutation(chat.relocateFolder, {
-      threadId, previousPath: joinWorktreePath(row.path, row.prefix), path: joinWorktreePath(target.path, row.prefix),
-    });
     await ctx.db.patch(row._id, target);
     return { ...row, ...target };
   },
 });
 
-export const reserveRecovery = mutation({
+export const reserveRecovery = internalMutation({
   args: { ...threadArgs, previousPath: v.string() },
   handler: async ({ db, auth }, { threadId, previousPath }) => {
     const row = await activeRow(db, auth, threadId, previousPath);
@@ -128,7 +119,7 @@ export const reserveRecovery = mutation({
   },
 });
 
-export const finishRecovery = mutation({
+export const finishRecovery = internalMutation({
   args: { ...threadArgs, previousPath: v.string() },
   handler: async ({ db, auth }, { threadId, previousPath }) => {
     const row = await activeRow(db, auth, threadId, previousPath);
@@ -164,23 +155,20 @@ export const relocate = internalMutation({
       [other.path, other.reservedPath, other.recovery?.path].some((root) =>
         root && (within(path, root) || within(worktreePathKey(root), folder)))))
       throw new Error("A thread’s worktree cannot be inside or contain another thread’s worktree.");
-    await ctx.runMutation(chat.relocateFolder, {
-      threadId, previousPath: joinWorktreePath(row.path, row.prefix), path: joinWorktreePath(folder, row.prefix),
-    });
     await ctx.db.patch(row._id, { path: folder, recovery: null, state: "ready" });
     return null;
   },
 });
 
-export const queueCleanup = provide(threadDeletedServer, {
-  after: internalMutation({
-    args: { threadId: v.string() },
-    handler: async ({ db }, { threadId }) => {
-      const row = await db.query("worktrees").withIndex("by_thread", (q) => q.eq("threadId", threadId as Id<"threads">)).first();
-      if (row) await db.patch(row._id, { pendingCleanup: true });
-      return null;
-    },
-  }),
+export const queueCleanup = internalMutation({
+  args: threadArgs,
+  async handler({ db, auth }, { threadId }) {
+    const row = await callerRow(db, auth, threadId);
+    if (row && !row.pendingCleanup) await db.patch(row._id, { pendingCleanup: true });
+    const roots = await db.query("threadRepos").withIndex("by_caller_thread", (q) =>
+      q.eq("userId", auth.user.id).eq("deviceId", auth.device.id).eq("threadId", threadId)).collect();
+    for (const root of roots) await db.delete(root._id);
+  },
 });
 
 export const pending = query({
@@ -190,7 +178,7 @@ export const pending = query({
   },
 });
 
-export const forget = mutation({
+export const forget = internalMutation({
   args: threadArgs,
   handler: async ({ db, auth }, { threadId }) => {
     const row = await callerRow(db, auth, threadId);

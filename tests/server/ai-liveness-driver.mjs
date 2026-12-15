@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { isFailure } from "../../node_modules/@tokamaq/sdk/src/index.ts";
 import { BEAT_MS, SILENCE_MS } from "../../plugins/ai/src/shared/turn-timing.ts";
 import { signedIn } from "./signed-in.mjs";
-import { agent, begin, finish, replyToken } from "./turn-functions.mjs";
+import { connect } from "../support/harness.mjs";
+import { agent, beginPublished, finish, installOutputClient, publish, replyToken } from "./turn-functions.mjs";
 
 const replyOf = (turn) => (messages) => messages.find((message) => message._id === turn.replyId);
 /** Allow for the server's sweep and slower scheduling under CI load. */
@@ -15,25 +16,27 @@ console.log(
 );
 
 async function crashedApp() {
-  const h = await signedIn({ name: "heartbeat" });
+  const h = await signedIn({ name: "heartbeat", prepare: installOutputClient });
   const { ai, chat } = h.api;
+  const crashingWindow = [];
   let beat;
   try {
-    const address = await h.serve("liveness");
-    // Two apps on the person's computer: one crashes mid-turn, the other stays open.
-    const crashing = await h.connect(address);
-    const open = await h.connect(address);
-    const watcher = await h.connect(address);
+    // Two apps on the same Runner. Closing one window must not stop the
+    // second app's heartbeat or destroy the shared workspace.
+    const { client: open, ws, token, runner } = await h.privateRunner("liveness");
+    const crashing = await connect(ws, { token, launch: runner.launch, cleanup: crashingWindow });
+    const watcher = await h.connect(ws, { token });
 
     /** A new thread with its first message sent from `client`, and its turn started there. */
     async function startTurn(client, label, more = {}) {
       const folder = await h.folder(label);
-      const { threadId, messageId } = await client.mutation(chat.threads.start, {
-        text: `Work on ${label}`,
-        folder: { kind: "chosen", path: folder },
+      const { threadId, messageId, warning } = await client.action(chat.folders.startLocal, {
+        text: `Work on ${label}`, path: folder,
       });
+      assert.equal(warning, undefined);
+      assert.equal(await client.action(chat.folders.resolve, { threadId }), folder);
       const token = replyToken();
-      const { turnId } = await begin(client, { threadId, messageId, folder, replyToken: token, ...more });
+      const { turnId } = await beginPublished(client, { threadId, messageId, replyToken: token, ...more });
       assert.ok(turnId);
       const turns = h.watch(watcher, ai.turns.list, { threadId });
       const messages = h.watch(watcher, chat.messages.list, { threadId });
@@ -45,7 +48,8 @@ async function crashedApp() {
     const writing = await startTurn(crashing, "writing");
     const asking = await startTurn(crashing, "asking", { access: "ask" });
     const slow = await startTurn(open, "slow");
-    await crashing.mutation(ai.turns.write, { turnId: writing.turnId, text: "Reading your message." });
+    const output = h.watch(watcher, ai.turns.output, { turnId: writing.turnId });
+    await publish(crashing, { turnId: writing.turnId, text: "Reading your message." });
     const question = { id: "permission", kind: "command:git push", action: "run", subject: "git push origin feat/csv-export" };
     await crashing.mutation(ai.turns.ask, { turnId: asking.turnId, token: replyToken(), question });
     const heartbeat = () => open.mutation(ai.liveness.beat, { turnId: slow.turnId });
@@ -53,10 +57,10 @@ async function crashedApp() {
     let heartbeatError;
     beat = setInterval(() => { void heartbeat().catch((error) => { heartbeatError = error; }); }, BEAT_MS);
     const [written] = await writing.turns.until("running turn", (list) => list[0]?.state === "running");
-    await writing.messages.until(
-      "partial reply",
-      (list) => replyOf(written)(list)?.parts[0]?.text === "Reading your message.",
-    );
+    await output.until("published partial reply", (result) =>
+      result?.version === 1 && result.value === "Reading your message.");
+    const partial = await writing.messages.until("unsealed reply", (list) => !!replyOf(written)(list));
+    assert.equal(replyOf(written)(partial).status, "streaming");
     const [waiting] = await asking.turns.until("waiting turn", (list) => list[0]?.state === "waiting");
     assert.equal(waiting.question.subject, "git push origin feat/csv-export");
     const queued = await crashing.mutation(ai.turns.enqueue, {
@@ -72,7 +76,7 @@ async function crashedApp() {
     for (const turn of [writing, asking])
       assert.equal(await crashing.mutation(ai.liveness.beat, { turnId: turn.turnId }), true);
     assert.equal(await open.mutation(ai.liveness.releaseReloaded, { messageId: writing.messageId, replyToken: "wrong" }), false);
-    await h.quit(crashing);
+    for (const stop of crashingWindow.splice(0).reverse()) await stop();
     const quitAt = Date.now();
 
     // Not before the silence limit: the last sign of life came at most one beat before the quit.
@@ -109,7 +113,8 @@ async function crashedApp() {
 
     // The thread is free: the open app begins a new turn in it at once.
     const next = await open.mutation(chat.messages.post, { threadId: writing.threadId, text: "Carry on" });
-    const resumed = await begin(open, { threadId: writing.threadId, messageId: next, folder: writing.folder });
+    assert.equal(await open.action(chat.folders.resolve, { threadId: writing.threadId }), writing.folder);
+    const resumed = await beginPublished(open, { threadId: writing.threadId, messageId: next });
     assert.ok(!isFailure(resumed), `a new turn begins: ${JSON.stringify(resumed)}`);
     assert.equal(await finish(open, resumed.turnId, "failed"), "failed");
 
@@ -135,6 +140,7 @@ async function crashedApp() {
     assert.equal(await heartbeat(), false);
   } finally {
     clearInterval(beat);
+    for (const stop of crashingWindow.splice(0).reverse()) await stop();
     await h.close();
   }
 }

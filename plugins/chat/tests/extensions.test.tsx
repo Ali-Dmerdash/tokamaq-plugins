@@ -151,7 +151,7 @@ function liveChat(initial: MessageDoc[]) {
         receive = (value) => onEvent({ value });
         publish(initial);
       } else {
-        onEvent({ value: name === "chat/threads:list" ? [thread("CSV export")] : [] });
+        onEvent({ value: name === "chat/threads:list" ? [{ ...thread("CSV export") }] : [] });
       }
       return () => {};
     },
@@ -338,7 +338,7 @@ test("deleting without a Runner uses only the server mutation after the failed a
   }
 });
 
-test("choosing a folder without a Runner keeps the path as typed", async () => {
+test("choosing a folder without a Runner requires a connected machine", async () => {
   const { client } = liveChat([]);
   const action = vi
     .spyOn(client, "action")
@@ -359,7 +359,8 @@ test("choosing a folder without a Runner keeps the path as typed", async () => {
     await user.type(await screen.findByRole("textbox", { name: "Folder path" }), "~/work");
     await user.click(screen.getByRole("button", { name: "Use folder" }));
 
-    await waitFor(() => expect(pick).toHaveBeenCalledExactlyOnceWith({ kind: "chosen", path: "~/work" }));
+    expect(await screen.findByText("Connect a machine to run this.")).toBeTruthy();
+    expect(pick).not.toHaveBeenCalled();
     expect(action).toHaveBeenCalledExactlyOnceWith(api.folders.check, { path: "~/work" });
   } finally {
     dispose();

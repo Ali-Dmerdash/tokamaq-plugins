@@ -19,9 +19,24 @@ const namespace = draftNamespace() ?? draftNamespace.set(crypto.randomUUID());
 /** The error line above the composer, shared by the new thread and an open one. */
 export const error = state<string | undefined>(undefined);
 
+/** Pages that show threads of their own (Code's) and want to follow `showThread`. */
+const showListeners = new Set<(threadId: Id<"threads">) => void>();
+
+/**
+ * Opens a thread: in chat, and on any page that listens through
+ * `onShowThread` (Code opens its own child threads this way when a
+ * delegated task's Open is pressed there).
+ */
 export function showThread(threadId: Id<"threads">) {
   openThread.set(threadId);
   error.set(undefined);
+  for (const listener of showListeners) listener(threadId);
+}
+
+/** Follows `showThread` until the calling component unmounts. */
+export function onShowThread(listener: (threadId: Id<"threads">) => void): void {
+  showListeners.add(listener);
+  onCleanup(() => showListeners.delete(listener));
 }
 
 export function showNotice(message: string) {

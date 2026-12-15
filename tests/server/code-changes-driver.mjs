@@ -15,7 +15,11 @@ const turnRef = (threadId, turnId) =>
   `refs/tokamaq/threads/${threadId.split(":")[1]}/turns/${turnId.split(":")[1]}`;
 
 try {
-  const desk = await h.connect(await h.serve("changes"), { local: true });
+  const bin = await h.folder("git-shims");
+  const { client: desk } = await h.privateRunner("changes", {
+    env: { HOME: h.home, PATH: `${bin}:/usr/bin:/bin`, TOKAMAQ_APP_DATA_DIR: join(h.scratch, "app-data") },
+  });
+  await openBeforeDiff(desk, bin);
   await countsAndDiffsMatchGit(desk, code);
   await quietTurnChangesNothing(desk, code);
   await folderScope(desk, code);
@@ -59,10 +63,7 @@ async function turn(desk, folder, { edit = true, during, threadId } = {}) {
   let messageId;
   if (threadId) messageId = await desk.mutation(chat.messages.post, { threadId, text: "Next" });
   else
-    ({ threadId, messageId } = await desk.mutation(chat.threads.start, {
-      text: "Edit",
-      folder: { kind: "chosen", path: folder },
-    }));
+    ({ threadId, messageId } = await desk.action(chat.folders.startLocal, { text: "Edit", path: folder }));
   const active = await prepare(desk, { threadId, messageId, folder });
   assert.ok(!active.ended, JSON.stringify(active.ended));
   if (edit) await writeFile(join(folder, "agent.txt"), "turn edit\n");
@@ -71,6 +72,48 @@ async function turn(desk, folder, { edit = true, during, threadId } = {}) {
   assert.equal(state, "done");
   assert.equal(hookNotice, undefined);
   return { threadId, turnId };
+}
+
+// Hold the actual Git process, not the response to the window. A serialized
+// worker would block files.read behind changes.diff on the same connection.
+async function openBeforeDiff(desk, bin) {
+  const { folder } = await project("read-before-diff");
+  const { threadId, turnId } = await turn(desk, folder);
+  const shim = join(bin, "git");
+  await writeFile(shim, `#!/bin/sh
+case " $* " in
+  *" diff-tree "*)
+    touch "$0.waiting"
+    n=0
+    while [ ! -f "$0.release" ]; do
+      n=$((n + 1))
+      [ "$n" -lt 500 ] || exit 1
+      sleep 0.02
+    done ;;
+esac
+exec /usr/bin/git "$@"
+`, { mode: 0o755 });
+  const diff = desk.action(code.changes.diff, { threadId, turnId });
+  let finished = false;
+  const unexpected = diff.then(() => { finished = true; }, () => { finished = true; });
+  try {
+    const deadline = performance.now() + 5000;
+    while (!(await Bun.file(shim + ".waiting").exists())) {
+      assert.equal(finished, false, "diff finished before Git was held");
+      assert.ok(performance.now() < deadline, "Git never started");
+      await Promise.race([Bun.sleep(20), unexpected]);
+    }
+    const file = await Promise.race([
+      desk.action(code.files.read, { threadId, repoPath: folder, filePath: "agent.txt" }),
+      Bun.sleep(5000).then(() => { throw new Error("file read stalled behind Git"); }),
+    ]);
+    assert.equal(file.content, "turn edit\n");
+    assert.equal(finished, false, "file should open before the diff");
+  } finally {
+    await writeFile(shim + ".release", "");
+    await diff.finally(() => unlink(shim));
+  }
+  assert.equal((await diff).files.length, 1);
 }
 
 function numstat(git, threadId, turnId, ...scope) {

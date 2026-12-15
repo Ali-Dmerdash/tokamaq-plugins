@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { action, TIMED_OUT, within, v, type AuthContext, type Id } from "@tokamaq/sdk";
+import { runner, TIMED_OUT, within, v, type AuthContext, type Id } from "@tokamaq/sdk";
 import { FORCE_STOP_MS } from "../shared/turn-timing";
 import type { turnControl } from "./controls";
 import { api } from "./_generated/api";
@@ -42,8 +42,7 @@ function mine(auth: AuthContext, windowId: string) {
 }
 
 /** Each turn owned by the calling window: its thread and the agent's name. */
-export const list = action({
-  on: "caller",
+export const list = runner.action({
   args: { windowId: v.string() },
   handler: async (ctx, { windowId }) =>
     mine(ctx.auth, windowId).map(([turnId, { threadId, agent }]) => ({ turnId, threadId, agent })),
@@ -58,8 +57,7 @@ const AFTER_FORCE_MS = 3_000;
  * An agent still running after the Force stop delay has its programs killed.
  * Resolves with how many turns were handled.
  */
-export const stopAll = action({
-  on: "caller",
+export const stopAll = runner.action({
   args: { windowId: v.string() },
   handler: async (ctx, { windowId }) => {
     await ctx.runMutation(api.turns.stopQueued, {});

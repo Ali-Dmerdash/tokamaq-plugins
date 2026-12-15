@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { api as ai } from "../../../plugins/ai/src/server/_generated/api";
 import { api as chat } from "../../../plugins/chat/src/server/_generated/api";
-import { agent, begin, finish } from "../../server/turn-functions.mjs";
+import { agent, begin, beginPublished, finish, publish } from "../../server/turn-functions.mjs";
 import { asDesktop } from "./desktop";
 
 const composer = (page: Page) => page.getByRole("textbox", { name: "Message" });
@@ -31,12 +31,12 @@ test("a streaming reply updates live in the thread", async ({ browser }) => {
     const folder = join(desk.home, `project-${crypto.randomUUID().slice(0, 8)}`);
     await mkdir(folder);
     const text = `Add a CSV export ${crypto.randomUUID().slice(0, 8)}`;
-    const { threadId, messageId } = await client.mutation(chat.threads.start, {
+    const { threadId, messageId } = await client.action(chat.folders.startLocal, {
       text,
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
-    const { turnId } = await begin(client, { threadId, messageId, folder, model: "gpt-5" });
-    await client.mutation(ai.turns.write, { turnId, text: "Reading your message." });
+    const { turnId } = await beginPublished(client, { threadId, messageId, model: "gpt-5" });
+    await publish(client, { turnId, text: "Reading your message." });
 
     await threads(page).filter({ hasText: text }).click();
     await expect(conversation(page).getByText(text, { exact: true })).toBeVisible();
@@ -44,7 +44,7 @@ test("a streaming reply updates live in the thread", async ({ browser }) => {
     await expect(reply).toContainText("Reading your message.");
     await expect(reply).not.toContainText("You wrote:");
 
-    await client.mutation(ai.turns.write, { turnId, text: ` You wrote: ${text}` });
+    await publish(client, { turnId, text: ` You wrote: ${text}` });
     await finish(client, turnId, "done");
     await expect(reply).toContainText(`Reading your message. You wrote: ${text}`);
   } finally {
@@ -62,9 +62,10 @@ async function expectFinishedReply(page: Page) {
   const from = reply.getByRole("group", { name: "Reply from" });
   await expect(from).toHaveText(/^\s*work\s*$/);
   await expect(reply.locator("time")).toHaveCount(0);
-  const line = reply.getByRole("button", { name: /^Worked\s*5 actions/ });
+  const line = reply.getByRole("button", { name: /^Thought.*5 actions/ });
   await expect(line).toBeVisible();
   await expect(line).toHaveText(/5 actions\s*\d+(\.\d)?s/);
+  await line.click();
   const steps = reply.getByRole("list", { name: "Actions" }).getByRole("listitem");
   await expect(steps).toHaveText([
     /src\/auth\/session\.ts\s*\d+\.\ds/,
@@ -73,14 +74,13 @@ async function expectFinishedReply(page: Page) {
     /pnpm test auth\s*\d+(\.\d)?s$/,
     /linear\.get_issue\s*\d+(\.\d)?s$/,
   ]);
-  await reply.getByRole("button", { name: "Thinking" }).click();
   await expect(reply).toContainText(
     "The session test fails since the refresh change. The cached token is the suspect.",
   );
   await reply.getByRole("button", { name: /^Explore\s*Find where the token is cached/ }).click();
   await expect(reply).toContainText("Session.current keeps the token from before refresh().");
   const tasks = reply.getByRole("region", { name: "Tasks" });
-  await expect(tasks).toContainText("2 / 3");
+  await expect(tasks).toContainText("2 of 3");
   await expect(tasks.getByRole("listitem")).toHaveText([
     "Refresh the cached token with the session",
     "Run the auth tests",
@@ -110,9 +110,9 @@ test("a reply shows its work folded into one actions line, with thinking, a help
     const folder = join(desk.home, `project-${crypto.randomUUID().slice(0, 8)}`);
     await mkdir(folder);
     const text = `Fix the session test ${crypto.randomUUID().slice(0, 8)}`;
-    const { threadId, messageId } = await client.mutation(chat.threads.start, {
+    const { threadId, messageId } = await client.action(chat.folders.startLocal, {
       text,
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
     const { turnId } = await begin(client, { threadId, messageId, folder, model: "work" });
     const startedAt = Date.now();
@@ -155,9 +155,9 @@ test("a reply shows its work folded into one actions line, with thinking, a help
 
     await threads(page).filter({ hasText: text }).click();
     const reply = replyOf(page);
-    const running = reply.getByRole("button", { name: /Running pnpm test auth/ });
-    await expect(running).toHaveText(/^\s*Running pnpm test auth\s*0:0\d\s*$/);
-    await running.click();
+    const running = reply.locator('[data-part="live-head"]');
+    await expect(running).toHaveText(/^\s*Running\s*pnpm test auth\s*0:\d\d\s*$/);
+    await running.getByRole("button", { name: "Show all steps" }).click();
     const actions = reply.getByRole("list", { name: "Actions" });
     await expect(actions).toBeVisible();
 
@@ -176,17 +176,13 @@ test("a reply shows its work folded into one actions line, with thinking, a help
     });
     await finish(client, turnId, "done");
 
-    await expect(reply.getByRole("button", { name: /^Worked\s*5 actions/ })).toBeVisible();
-    await expect(actions).toBeVisible();
+    await expect(running).toHaveCount(0);
     await expect(conversation(page).getByRole("article")).toHaveCount(2);
     await expectFinishedReply(page);
 
     const second = await context.newPage();
     await second.goto("/");
     await threads(second).filter({ hasText: text }).click();
-    await replyOf(second)
-      .getByRole("button", { name: /^Worked\s*5 actions/ })
-      .click();
     await expectFinishedReply(second);
   } finally {
     await context.close();
@@ -202,9 +198,9 @@ test("a thread with 150 agent replies loads and keeps updating", async ({ browse
     const client = await desk.connect();
     const folder = join(desk.home, `many-${crypto.randomUUID().slice(0, 8)}`);
     await mkdir(folder);
-    const first = await client.mutation(chat.threads.start, {
+    const first = await client.action(chat.folders.startLocal, {
       text: "Message 1",
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
     const seedReply = async (messageId: string, n: number) => {
       const { turnId } = await begin(client, { threadId: first.threadId, messageId, folder, model: "quick" });
@@ -228,13 +224,13 @@ test("a thread with 150 agent replies loads and keeps updating", async ({ browse
     const replies = replyOf(page);
     await expect(replies).toHaveCount(100);
     await expect(replies.first().getByRole("group", { name: "Reply from" })).toHaveText(/^\s*quick\s*$/);
-    await expect(replies.first().getByRole("button", { name: /^Worked\s*1 action/ })).toBeVisible();
+    await expect(replies.first().getByRole("button", { name: /^1 action\b/ })).toBeVisible();
     await expect(replies.last()).toContainText("Done: Message 150");
 
     const next = await client.mutation(chat.messages.post, { threadId: first.threadId, text: "Message 151" });
     await seedReply(next, 151);
     await expect(replies.last()).toContainText("Done: Message 151");
-    await expect(replies.last().getByRole("button", { name: /^Worked\s*1 action/ })).toBeVisible();
+    await expect(replies.last().getByRole("button", { name: /^1 action\b/ })).toBeVisible();
   } finally {
     await context.close();
   }
@@ -252,9 +248,9 @@ test("queued messages can be edited and cancelled, and stopped and failed replie
 
     const folder = join(desk.home, `queue-${crypto.randomUUID().slice(0, 8)}`);
     await mkdir(folder);
-    const { threadId, messageId } = await client.mutation(chat.threads.start, {
+    const { threadId, messageId } = await client.action(chat.folders.startLocal, {
       text: "Start here",
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
     const { turnId } = await begin(client, { threadId, messageId, folder, model: "gpt-5" });
     await client.mutation(ai.turns.write, { turnId, text: "Partial reply." });

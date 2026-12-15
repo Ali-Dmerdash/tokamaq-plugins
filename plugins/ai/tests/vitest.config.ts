@@ -9,7 +9,10 @@ export default defineConfig(
   windowTestConfig(
     ai,
     "ai",
-    { "plugin:chat/client": resolve(chat, "src/client/api.ts") },
+    {
+      "plugin:chat/client": resolve(chat, "src/client/api.ts"),
+      "plugin:chat/server": resolve(ai, "tests/chat-refs.ts"),
+    },
     clientSurface(() => chat, () => "chat"),
   ),
 );

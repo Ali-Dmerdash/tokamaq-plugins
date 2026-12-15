@@ -1,4 +1,4 @@
-import { defineSchema, defineTable, v } from "@tokamaq/sdk";
+import { schema, table, v } from "@tokamaq/sdk";
 
 /** The companies a subscription can be with; `companies.ts` holds each one's sign-in. */
 export const company = v.union(v.literal("anthropic"), v.literal("openai"));
@@ -12,9 +12,9 @@ export const company = v.union(v.literal("anthropic"), v.literal("openai"));
  * is built from them. There is no secret store in the SDK yet (TKM-292), so
  * whoever can read the server's database can read them.
  */
-export default defineSchema({
+export default schema({
   /** What a person added: one company's subscription, under their own label. */
-  subscriptions: defineTable({
+  subscriptions: table({
     owner: v.string(),
     company,
     method: v.literal("subscription"),
@@ -29,10 +29,12 @@ export default defineSchema({
     /** When a turn last went through it; none until the proxy uses it. */
     lastUsedAt: v.optional(v.number()),
     createdAt: v.number(),
-  }).index("by_owner", ["owner"]),
+  })
+    .index("by_owner", (f) => [f.owner])
+    .server(),
 
   /** One login at the company: a team plan can hold several under one subscription. */
-  accounts: defineTable({
+  accounts: table({
     owner: v.string(),
     subscription: v.id("subscriptions"),
     /** The company's own id for the account, so the same login is never added twice. */
@@ -56,17 +58,19 @@ export default defineSchema({
     /** Why the account is signed out, in the person's words. */
     reason: v.optional(v.string()),
   })
-    .index("by_owner", ["owner"])
-    .index("by_subscription", ["subscription"])
-    .index("by_owner_account", ["owner", "accountId"]),
+    .index("by_owner", (f) => [f.owner])
+    .index("by_subscription", (f) => [f.subscription])
+    .index("by_owner_account", (f) => [f.owner, f.accountId])
+    .server(),
 
-  sets: defineTable({
+  sets: table({
     owner: v.string(),
     subscriptions: v.array(v.id("subscriptions")),
-  }),
+  })
+    .server(),
 
   /** The database never holds a raw turn key. */
-  turnKeys: defineTable({
+  turnKeys: table({
     owner: v.string(),
     set: v.id("sets"),
     hash: v.string(),
@@ -81,12 +85,13 @@ export default defineSchema({
     lastAcceptedAt: v.optional(v.number()),
     ended: v.optional(v.boolean()),
   })
-    .index("by_hash", ["hash"])
-    .index("by_owner_lease", ["owner", "lease"])
-    .index("by_owner_expiry", ["owner", "expiresAt"]),
+    .index("by_hash", (f) => [f.hash])
+    .index("by_owner_lease", (f) => [f.owner, f.lease])
+    .index("by_owner_expiry", (f) => [f.owner, f.expiresAt])
+    .server(),
 
   /** The login itself. Only internal functions read this table. */
-  logins: defineTable({
+  logins: table({
     owner: v.string(),
     account: v.id("accounts"),
     access: v.string(),
@@ -102,14 +107,16 @@ export default defineSchema({
     retryAt: v.optional(v.number()),
     /** Renewals in a row that could not reach the company; the wait doubles with each. */
     failures: v.optional(v.number()),
-  }).index("by_account", ["account"]),
+  })
+    .index("by_account", (f) => [f.account])
+    .server(),
 
   /**
    * A sign-in that has started and not ended. It lives on when the dialog
    * closes, so the screen can show "Awaiting sign-in" and the person can
    * still paste. `verifier` and `state` stay here; the window gets the link.
    */
-  signIns: defineTable({
+  signIns: table({
     owner: v.string(),
     company,
     method: v.literal("subscription"),
@@ -125,5 +132,7 @@ export default defineSchema({
     addTo: v.optional(v.id("subscriptions")),
     /** Set while one call finishes it, so a second paste cannot race the first. */
     finishingUntil: v.optional(v.number()),
-  }).index("by_owner", ["owner"]),
+  })
+    .index("by_owner", (f) => [f.owner])
+    .server(),
 });

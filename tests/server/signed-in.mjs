@@ -59,7 +59,7 @@ export async function signedIn({ name, binary = process.argv[2], plugins: ids = 
       const { token, ws } = runner.endpoint;
       const own = [];
       cleanup.push(runner.stop, async () => { for (const stop of own.splice(0).reverse()) await stop(); });
-      const window = () => connect(ws, { token, launch: runner.launch, cleanup: own });
+      const window = (observeWorkspace) => connect(ws, { token, launch: runner.launch, cleanup: own, observeWorkspace });
       return { runner, window, client: await window(), ...runner.endpoint };
     },
     async halt(address) {
@@ -70,7 +70,7 @@ export async function signedIn({ name, binary = process.argv[2], plugins: ids = 
     signInMember: (address, username) => signInMember(address, ownerToken, username),
     ownerDevice: async (address, deviceName) => (await post(address, "/auth/owner", ownerToken, { deviceName })).key,
     revokeDevice: (address, id) => post(address, `/devices/${encodeURIComponent(id)}/revoke`, ownerToken, {}),
-    async connect(address, { token = ownerToken, local, runnerName, env, pluginsDir = plugins, onClose } = {}) {
+    async connect(address, { token = ownerToken, local, attach = false, runnerName, env, pluginsDir = plugins, onClose } = {}) {
       const own = [];
       cleanup.push(async () => { for (const stop of own.splice(0).reverse()) await stop(); });
       let runner;
@@ -82,6 +82,11 @@ export async function signedIn({ name, binary = process.argv[2], plugins: ids = 
           env: { ...localEnv, ...env },
         });
         own.push(runner.stop);
+        if (attach) {
+          const origin = new URL(address).origin.replace(/^ws/, "http");
+          const revision = runner.setRemote({ origin, key: token });
+          assert.equal(await runner.waitRemote(revision), "registered", "The test Runner must attach to its device");
+        }
       }
       const client = await connect(address, { token, launch: runner?.launch, cleanup: own, onClose });
       windows.set(client, { own, runner });

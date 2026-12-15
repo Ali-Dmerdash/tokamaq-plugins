@@ -19,8 +19,8 @@ export async function pluginReload(context) {
     const agent = agents[(version - 1) % agents.length];
     await step(`Load plugin revision ${version} into the private Runner`, async () => {
       await writeFile(join(source, "src/server/hello.ts"), [
-        'import { query } from "@tokamaq/sdk";',
-        `export const ping = query({ handler: () => ${version} });`,
+        'import { server } from "@tokamaq/sdk";',
+        `export const ping = server.query({ handler: () => ${version} });`,
       ].join("\n"));
       const loaded = await app.plugin.load(source, signal);
       assert.equal(loaded.status, 0, loaded.stderr);

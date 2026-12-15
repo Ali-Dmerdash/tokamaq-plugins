@@ -30,16 +30,17 @@ publishes and imports no agent plugin: agents (`claude`, `codex`, the test
   focus, and a digit typed into a field that holds text stays text). The card
   is placed inside Chat's `top` element; its shortcut checks focus within
   that element's composer tray. Only the
-  sender sees it, on the device that runs the turn. A question from before the
-  app quit shows "This question expired when the app quit." at once.
+  sender sees it, on the device that runs the turn. The originating window
+  can answer once. A question cannot be answered after the app quits.
 - The empty thread's heading names the agent: "What should Claude work on?".
   Without an agent it stays "Start a conversation".
 - After each Send in this window, the turn runs on this computer and the
   agent's text streams into a reply in the thread.
 - While a turn runs, Enter steers it and shows the follow-up inside its reply.
   Cmd+Enter queues a message with the current agent settings. Queued messages
-  stay dashed at the end of the thread until they start, in order. Stop or Esc requests an interrupt. After 10 seconds the
-  button offers Force stop. Stopped and failed replies keep their text.
+  stay dashed at the end of the thread until they start, in order. Stop or Esc
+  requests an interrupt. After 10 seconds the button offers Force stop.
+  A stopped reply keeps the text the workspace accepted.
 
 ## The reply (Paper "Thread ideas", option C, without the audit lane)
 
@@ -52,7 +53,14 @@ publishes and imports no agent plugin: agents (`claude`, `codex`, the test
   row per helper agent, opening to its answer.
 - Under the text: "Tasks" (the to-do list, Paper's plan widget), the plan as
   a card, then usage, small ("12.4k in · 1.1k out · $0.04").
-- All drawn from one live `turns:replies({ threadId })` per thread, shared by
+- The active reply body uses `useQuery(published(api.output.active, api.turns.output), …)`.
+  The producing device sees locally committed text while uploads are pending.
+  Other devices see accepted text. After completion the body reads Chat history.
+  A brief disconnect can delay the other devices without stopping local output.
+  If the attached Runner's 45-second reconnect window expires, the action
+  stops. The workspace marks the turn interrupted after missed heartbeats.
+  Unaccepted preview text can disappear; retrying publication never reruns a tool.
+- Reply details use one live `turns:replies({ threadId })` per thread, shared by
   every reply in the window (`lib/replies.ts`), through
   `layer(chat.find("header"))`, `before(chat.find("body"))` and
   `after(chat.find("body"))`, each `when` the message is an agent's reply.
@@ -62,15 +70,13 @@ publishes and imports no agent plugin: agents (`claude`, `codex`, the test
 ## The agent contract
 
 ```ts
-import { action, provide } from "@tokamaq/sdk";
+import { runner, provide } from "@tokamaq/sdk";
 import * as ai from "plugin:ai/contracts";
 
-const info = action({
-  on: "caller",
+const info = runner.action({
   handler: async (ctx): Promise<ai.Info> => ({ installed, signedIn, install, signIn, models, speeds, modes }),
 });
-const start = action({
-  on: "caller",
+const start = runner.action({
   handler: async (ctx, run: ai.Run) => {
     const program = ctx.proc(["codex", "app-server"], { cwd: run.folder });
     // … send run.prompt, then for each message: run.text(delta)
@@ -127,12 +133,14 @@ export default provide(ai.agent, { id: "codex", name: "Codex", info, start });
 Table `turns`: thread, the message that began it, chat's reply, sender (with
 the device that runs the turn), agent, model, effort, speed, mode, access, state
 (`queued`, `running`, `waiting` with its `question`, `done`, `stopped`,
-`failed`), error,
-usage, the agent's session id, times. Chat's reply token is kept on the row and
-never sent to windows. A queued row has no reply until it starts.
+`failed` or `interrupted`), error, usage and times. Chat's reply token is kept
+on the row and never sent to windows. A queued row has no reply until it
+starts. The Runner alone keeps the provider session for the latest eligible
+turn in a thread. Changing device, agent or profile starts a fresh session.
 
-- Local `run:turn({ threadId, messageId, folder, agentId, model?, effort?, speed?, mode?, access? })`
-  runs one turn to its end. A model, effort, speed or mode the agent does not offer
+- Local `run:turn({ windowId, threadId, messageId, agentId, model?, effort?, speed?, mode?, access? })`
+  resolves the Chat folder on that Runner and runs one turn to its end.
+  A model, effort, speed or mode the agent does not offer
   falls back to its first; access defaults to Full access. The window passes
   the thread's choices (`lib/turn.ts`). Fails with `NoAgent`, `NotInstalled`,
   `SignedOut`, `Busy` (one writer per thread) or `Answered` (the message already
@@ -140,7 +148,7 @@ never sent to windows. A queued row has no reply until it starts.
 - Local `run:steer`, `run:stop` and `run:forceStop` control a turn in its sender's
   plugin process. Steer returns `NoSteerHandler` without storing the draft if the
   provider never registers a handler.
-- `turns:begin`, `turns:write`, `turns:steer`, `turns:requestStop` and
+- `turns:begin`, `turns:steer`, `turns:requestStop` and
   `turns:finish` record the turn. The caller action calls the server on the window's
   session, so each mutation checks the sender and device (`begin` also checks
   the original message's sender).
@@ -153,30 +161,33 @@ never sent to windows. A queued row has no reply until it starts.
   `turns:forceStopDelay` gives the remaining wait using the server's clock.
 - The window listens for Sends once (`lib/turn.ts`, registered by the entry),
   not per composer.
-- `turns:write` carries what changed since the last write: text and thinking
-  as appended deltas, the latest tasks, plan and usage, and the changed
-  steps; the caller action keeps each write under 640 KB. Table `steps` holds
-  one row per step or helper (`key` is the agent's id, `n` its place); the
+- `output:save` commits the first report locally, groups later reports for
+  up to 100 ms and drains the last batch on finish. The full draft stays
+  local. Only text deltas, thinking deltas, changed steps and the latest
+  tasks, plan and usage enter the engine's publication queue. The workspace
+  invokes `publication:receive` with each accepted version and checks the
+  active turn, sender, device and writer. `turns:write` is for legacy turns only.
+  Table `steps` holds one row per step or helper (`key` is opaque, `n` its place); the
   turn keeps the actions count and the step in progress. Limits
   (`src/server/limits.ts`): 256 KB of text, thinking and each helper's
   answer, 64 KB of plan, 100 tasks, one line per title; a cut text ends with
   "…cut". `turns:finish` carries no report, so size never refuses it; it
   closes steps still running at the sender's time.
-- A malformed report throws back to the agent; a write the server refuses
-  twice stops the agent (as Force stop does) and fails the turn,
-  keeping its session id when the agent returned one.
+- A malformed report throws back to the agent. The engine retries delivery;
+  success waits for acknowledgements. A failed local commit stops the provider.
+  Stop and interruption seal only the accepted prefix in Chat. Later reports
+  cannot reopen a finished turn.
 - `turns:list({ threadId })`, `turns:replies({ threadId })` (latest turns
   first, up to 200 and 512 KB), `turns:steps`, `turns:thinking`,
   `turns:helper`, local `agents:list` (every agent with its `info`).
-- Local `agents:list` returns every agent with its `info`.
 - `turns:ask` puts the turn in `waiting` with its question and a token the
   asking caller action keeps (never on Full access); `turns:answer` clears the
   question and lets the turn run on. Both check the sender's device inside,
   and `answer` also wants the token, so another window, even on the same
   device, cannot let a turn run on while its agent still waits. The answer
   itself is not stored.
-- Local `run:answer({ turnId, questionId, answer })` is how the card answers;
-  local `run:pending({ turnId, questionId })` tells the card whether this local
+- Local `run:answer({ windowId, turnId, questionId, answer })` is how the card answers;
+  local `run:pending({ windowId, turnId, questionId })` tells the card whether this local
   part still holds the question. Waiting questions live in the memory of the
   caller action running the turn, so they expire when the app quits: answering
   one then fails with `Expired`.
@@ -188,7 +199,7 @@ never sent to windows. A queued row has no reply until it starts.
 Plugins use `provide(ai.turnHooks, { before, note, after })` with any of
 these members. On the QuickJS Runner, each receives plain data in the provider's
 process: `threadId`, `turnId`, and `folder`. Use
-`action({ on: "caller", handler: (ctx, turn: ai.TurnInfo) => … })`. The
+`runner.action({ handler: (ctx, turn: ai.TurnInfo) => … })`. The
 SDK supplies `turn.signal` in the provider on QuickJS; Bun passes the live
 signal. Use `turnId` to find anything saved for the turn.
 
@@ -214,6 +225,17 @@ signal. Use `turnId` to find anything saved for the turn.
 
 ## Tests
 
-`CARGO_BUILD_JOBS=2 cargo test --locked -p server --test ai_turns --test ai_threads`
-(the fake-agent harness in `e2e/fake-agent`), and the browser tests
-`CARGO_BUILD_JOBS=2 proto run bun -- e2e/browser.ts ai.spec.ts ai-thread.spec.ts`.
+From the plugin repository root, after setup, point `bin` to a matching
+Tokamaq build. The probe builds Chat, AI and a deterministic Echo provider
+in a temporary directory. It uses real Runner, plugin host and Server processes.
+
+```sh
+bin="${TOKAMAQ_DIR:-../tokamaq}/target/debug"
+proto run bun -- tests/runner/ai-publication.mjs \
+  "$bin/tokamaq-runner" "$bin/tokamaq-plugin-host" "$bin/tokamaq-server" --grace
+```
+
+The embedded run covers local session resume, Stop, batching, approval and
+parallel Git worktrees. The attached run checks a second device, delayed and
+dropped acknowledgements, and history after the Runner exits. Omit `--grace`
+to skip the extended outage; use `--remote-only` to skip the embedded run.

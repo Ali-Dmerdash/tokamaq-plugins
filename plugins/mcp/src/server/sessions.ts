@@ -1,5 +1,5 @@
 import { internal } from "./_generated/internal";
-import { createApi, createTrigger, pluginOnly, v, type AuthContext, type DatabaseReader, type FunctionReference, type ModelFromSchema, type QueryContext } from "@tokamaq/sdk";
+import { createApi, createTrigger, pluginOnly, v, type AuthContext, type DatabaseReader, type FunctionReference, type ModelForPlacement, type QueryContext } from "@tokamaq/sdk";
 import { turnEndpoint, mintGrant, revokeGrant } from "./core";
 import { internalAction, internalMutation, internalQuery, query } from "./functions";
 import schema, { tool } from "./schema";
@@ -33,7 +33,7 @@ const ai = createApi<{ mcpTicket: {
 
 export const reserve = internalMutation({
   args: {
-    id: v.string(), hash: v.string(), threadId: v.string(), turnId: v.string(), folder: v.string(),
+    id: v.string(), hash: v.string(), threadId: v.string(), turnId: v.string(),
     tools: v.array(tool), expiresAt: v.number(), ticketHash: v.string(),
   },
   handler: async (ctx, { ticketHash, ...session }) => {
@@ -64,17 +64,17 @@ export const drop = internalMutation({
   },
 });
 
-async function ownedSession(db: DatabaseReader<ModelFromSchema<typeof schema>>, auth: AuthContext, id: string) {
+async function ownedSession(db: DatabaseReader<ModelForPlacement<typeof schema, "server">>, auth: AuthContext, id: string) {
   const row = await db.query("sessions").withIndex("by_id", (q) => q.eq("id", id)).first();
   return row && row.member === auth.user.id && row.device === auth.device.id ? row : null;
 }
 
-export const hubFolder = internalQuery({
+export const hubAuthorized = internalQuery({
   args: { id: v.string() },
   async handler(ctx, { id }) {
     const row = await ownedSession(ctx.db, ctx.auth, id);
-    return row && !row.closed && row.grant && row.expiresAt > Date.now() &&
-      row.threadId === ctx.call.threadId ? row.folder : null;
+    return !!row && !row.closed && !!row.grant && row.expiresAt > Date.now() &&
+      row.threadId === ctx.call.threadId;
   },
 });
 
@@ -120,7 +120,7 @@ export const admit = internalQuery({
   },
 });
 
-async function taskSessionForTurn(ctx: QueryContext<ModelFromSchema<typeof schema>>, { turnId }: { turnId: string }) {
+async function taskSessionForTurn(ctx: QueryContext<ModelForPlacement<typeof schema, "server">>, { turnId }: { turnId: string }) {
   const sessions = await ctx.db.query("sessions").withIndex("by_turn", (q) => q.eq("turnId", turnId)).collect();
   if (!sessions.some((row) => row.grant && !row.closed && row.expiresAt > Date.now() &&
       row.member === ctx.auth.user.id && row.device === ctx.auth.device.id && row.threadId === ctx.call.threadId &&

@@ -13,7 +13,13 @@ function picker() {
   document.body.append(host);
   const action = vi.fn(async (..._args: unknown[]) => "/verified/project");
   const onFolder = vi.fn();
-  const client = new TokamaqClient({ action } as unknown as ClientTransport);
+  const client = new TokamaqClient({} as ClientTransport, {
+    action: async () => { throw new Error("unexpected legacy dispatch"); },
+    runner: {
+      device: async () => "local", action,
+      query: async () => null, mutation: async () => null, subscribe: () => () => {},
+    },
+  });
   const unmount = render(() => (
     <ClientContext value={client}>
       <Empty folders={["/existing"]} folder={{ kind: "chosen", path: "/existing" }} onFolder={onFolder} />

@@ -1,18 +1,18 @@
 import {
-  createFunctions,
+  createServer,
   fail,
   type AuthContext,
   type Doc,
   type Id,
-  type ModelFromSchema,
+  type ModelForPlacement,
 } from "@tokamaq/sdk";
 import type { Company } from "./addresses";
 import { companies } from "./companies";
 import schema from "./schema";
 
 export const { query, mutation, action, internalQuery, internalMutation, internalAction } =
-  createFunctions(schema);
-export type Model = ModelFromSchema<typeof schema>;
+  createServer(schema);
+export type Model = ModelForPlacement<typeof schema, "server">;
 
 /**
  * The member a row belongs to. Every function reads and writes only the

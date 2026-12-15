@@ -42,3 +42,10 @@ export const expandIcon =
 /** "Runs on": the computer whose local part runs the turn. */
 export const computerIcon =
   "M4 5V16H20V5H4ZM2 4.007C2 3.451 2.455 3 2.992 3H21.008C21.556 3 22 3.449 22 4.007V18H2V4.007ZM1 19H23V21H1V19Z";
+
+// The turn's work and its delegated tasks (Paper "Flow · AI turns & delegation (proposal)").
+/** "Open ↗" on a delegated task: the child thread opens (arrow-right-up). */
+export const openIcon = "M16.004 9.414L7.397 18.021L5.983 16.607L14.589 8H7.004V6H18.004V17H16.004V9.414Z";
+/** The Delegated group: one line forking into children (git-fork). */
+export const delegatedIcon =
+  "M6 7.829C4.835 7.417 4 6.306 4 5C4 3.343 5.343 2 7 2C8.657 2 10 3.343 10 5C10 6.306 9.165 7.417 8 7.829V9C8 9.552 8.448 10 9 10H15C15.552 10 16 9.552 16 9V7.829C14.835 7.417 14 6.306 14 5C14 3.343 15.343 2 17 2C18.657 2 20 3.343 20 5C20 6.306 19.165 7.417 18 7.829V9C18 10.657 16.657 12 15 12H13V16.171C14.165 16.583 15 17.694 15 19C15 20.657 13.657 22 12 22C10.343 22 9 20.657 9 19C9 17.694 9.835 16.583 11 16.171V12H9C7.343 12 6 10.657 6 9V7.829Z";

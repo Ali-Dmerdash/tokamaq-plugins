@@ -1,6 +1,9 @@
-import { action, fail, isFailure, provide, type CallerActionContext, type Id } from "@tokamaq/sdk";
+import { runner, v, action, fail, isFailure, provide, type CallerActionContext, type Id } from "@tokamaq/sdk";
 import * as ai from "plugin:ai/contracts";
-import { threadDeletedLocal, type DeletedThread } from "plugin:chat/contracts";
+import { api } from "./_generated/api";
+import { internal } from "./_generated/internal";
+import { joinWorktreePath } from "../shared/worktree-path";
+import { localCheckout, threadDeletedLocal, type DeletedThread } from "plugin:chat/contracts";
 import { api as chat } from "plugin:chat/server";
 import { folderHooks } from "../contracts";
 import { AFTER_SNAPSHOT_WARNING, deleteSnapshots, repository, snapshot } from "../local/git";
@@ -87,14 +90,28 @@ export const snapshotHooks = provide(
   { unavailable: "Couldn't save this turn's code" },
 );
 
+export const checkout = provide(localCheckout, {
+  worktree: runner.action({
+    args: { threadId: v.id("threads") },
+    async handler(ctx, { threadId }) {
+      const row = await ctx.runQuery(api["worktree-data"].get, { threadId });
+      if (!row || row.pendingCleanup) return null;
+      return { path: joinWorktreePath(row.path, row.prefix), origin: joinWorktreePath(row.repoRoot, row.prefix) };
+    },
+  }),
+  bind: runner.action({
+    args: { threadId: v.id("threads"), path: v.string() },
+    handler: (ctx, input) => ctx.runMutation(internal["repo-data"].bind, input),
+  }),
+});
+
 export const cleanup = provide(threadDeletedLocal, {
   after: action({
     on: "caller",
-    handler: async (ctx, { threadId, folder, folderOrigin }: DeletedThread) => {
-      if (folderOrigin) {
-        const closed = await closeWorktree(ctx, threadId);
-        if (closed) return closed.warning;
-      }
+    handler: async (ctx, { threadId, folder }: DeletedThread) => {
+      await ctx.runMutation(internal["worktree-data"].queueCleanup, { threadId });
+      const closed = await closeWorktree(ctx, threadId);
+      if (closed) return closed.warning;
       if (!folder) return;
       const repo = await repository(ctx, folder);
       if (repo) await deleteSnapshots(ctx, { ...repo, threadId });
@@ -103,8 +120,7 @@ export const cleanup = provide(threadDeletedLocal, {
 });
 
 /** Recheck this device's recorded repositories when its Runner becomes available. */
-export const prune = action({
-  on: "caller",
+export const prune = runner.action({
   handler: async (ctx) => {
     await pruneSnapshots(ctx);
     return null;

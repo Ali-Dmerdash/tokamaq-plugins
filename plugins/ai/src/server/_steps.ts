@@ -55,3 +55,37 @@ export async function summary(
     },
   };
 }
+
+/**
+ * A thinking stretch counts until the next report of any kind, but no more
+ * than this per report: a quiet agent is not thinking forever.
+ */
+const THINKING_GAP_MS = 5_000;
+
+/**
+ * How long the agent has thought and what it reported last, from one write's
+ * reports. A stretch runs from one thinking report to the next report; reply
+ * text or a step ends it, so time spent running tools is never counted as
+ * thought. Fields that would not change are left out of the patch.
+ */
+export function thinkingTime(
+  turn: Pick<Turn, "thinkingMs" | "thinkingAt" | "lastOutput">,
+  now: number,
+  reported: { thinking?: string; text?: string; steps?: readonly unknown[] },
+): Partial<Pick<Turn, "thinkingMs" | "thinkingAt" | "lastOutput">> {
+  const patch: Partial<Pick<Turn, "thinkingMs" | "thinkingAt" | "lastOutput">> = {};
+  if (turn.thinkingAt !== undefined)
+    patch.thinkingMs = (turn.thinkingMs ?? 0) + Math.min(Math.max(0, now - turn.thinkingAt), THINKING_GAP_MS);
+  const thinking = reported.thinking !== undefined && reported.thinking !== "";
+  const ended = reported.text !== undefined || (reported.steps?.length ?? 0) > 0;
+  if (thinking && !ended) patch.thinkingAt = now;
+  else if (turn.thinkingAt !== undefined && (thinking || ended)) patch.thinkingAt = undefined;
+  if (reported.text !== undefined && reported.text !== "") patch.lastOutput = "text";
+  else if (thinking) patch.lastOutput = "thinking";
+  if (!thinking && !ended) {
+    // A usage-only report neither starts nor ends a stretch.
+    delete patch.thinkingMs;
+    delete patch.thinkingAt;
+  }
+  return patch;
+}

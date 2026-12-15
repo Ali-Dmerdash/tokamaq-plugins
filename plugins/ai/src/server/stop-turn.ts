@@ -3,9 +3,9 @@ import { api as chat } from "plugin:chat/server";
 import type { Model, Turn } from "./_functions";
 
 export async function markTurnStop(
-  { db }: MutationContext<Model>, turn: Turn, stoppedBy: NonNullable<Turn["stoppedBy"]>,
+  { db }: MutationContext<Model>, turn: Turn, { id, name }: NonNullable<Turn["stoppedBy"]>,
 ) {
-  if (turn.stoppingAt === undefined) await db.patch(turn._id, { stoppingAt: Date.now(), stoppedBy });
+  if (turn.stoppingAt === undefined) await db.patch(turn._id, { stoppingAt: Date.now(), stoppedBy: { id, name } });
 }
 
 export async function cancelQueuedTurn(ctx: MutationContext<Model>, turn: Turn) {

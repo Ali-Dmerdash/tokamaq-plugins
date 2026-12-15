@@ -23,9 +23,9 @@ test("each thread shows its status live, and a second line only while it works",
       const folder = join(desk.home, folderName);
       await mkdir(folder);
       const title = `${label} ${id}`;
-      const { threadId, messageId } = await client.mutation(chat.threads.start, {
+      const { threadId, messageId } = await client.action(chat.folders.startLocal, {
         text: title,
-        folder: { kind: "chosen", path: folder },
+        path: folder,
       });
       const { turnId } = await begin(client, { threadId, messageId, folder, model, ...more });
       await expect(threadRow(page, title)).toBeVisible();

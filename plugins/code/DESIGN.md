@@ -11,6 +11,13 @@ screen as the app draws it with every plugin on. Nothing is drawn on top of
 the artboards; the table under "What it adds to others" says which artboard
 shows each part.
 
+On the creator’s second device, open the shared thread in Chat and use the
+same **+** (Attach repository) in its header. The first explicit selection
+becomes this device’s primary checkout. Once bound, **+** attaches extra
+repositories. Cancel leaves it unbound. The picker never copies a path from
+another device, automatically selects a checkout, or switches an existing
+primary folder. Other members cannot bind the creator’s thread this way.
+
 Choosing a subfolder starts the thread in that same subfolder inside the new
 worktree. The branch chip follows the current branch or detached commit; both
 can run turns. Restore acts only on this thread’s registration. Locate accepts
@@ -29,7 +36,7 @@ Chat when that Runner next processes the cleanup.
 | New thread with a Git folder: worktree choice, base branch and dirty repository notice | `ui/worktree-choice.tsx` | `Code · new worktree` |
 | Open thread with a missing worktree: Restore and Locate, with recovery dialogs | `ui/worktree-recovery.tsx` | `Code · worktree missing` |
 | Base: chat's open thread without this plugin (a copy of `Chat · open thread`)                                                                                        | `plugins/chat`                                                                              | `Base · Chat · open thread` |
-| Dedicated **Code** rail tab with Projects-with-badges sidebar (`[TK]` badge, repo count, inline `+`, rounded tree connectors, two-line agent summary + hover popover), spawned-agents block, and child-thread back chip | `plugins/code/src/client/pages/code.tsx`, `ui/code-sidebar.tsx`, `shared/project-groups.ts`, `server/projects.ts` | `Flow · Code workspace + multi-harness` (`Code workspace · projects with badges`) |
+| Dedicated **Code** rail tab with Projects-with-badges sidebar (`[TK]` badge, repo count, inline `+`, rounded tree connectors, two-line agent summary + hover popover) and child-thread back chip; delegated tasks show only in the parent reply's work (ai's Delegated group), whose Open switches this page to the child thread | `plugins/code/src/client/pages/code.tsx`, `ui/code-sidebar.tsx`, `shared/project-groups.ts`, `server/projects.ts` | `Flow · Code workspace + multi-harness` (`Code workspace · projects with badges`) |
 | Multi-repo header chips (`+` to attach repos) and the **Files** panel (collapsible multi-repo tree with Go to file + amber modified dots, read-only syntax-highlighted file viewer with amber changed-line gutters, click-to-open from chat, and highlight-and-type inline commenting) | `plugins/code/src/client/ui/files-panel.tsx`, `ui/thread-header.tsx`, `lib/syntax.ts`, `lib/files-state.ts` | `Flow · Multi-repo Code + Thread MCP` (`Code view · Files`) |
 
 Not drawn yet: "Started tracking · 12 files", a binary-only change, the
@@ -68,8 +75,8 @@ and number a reply's turn ("Turn 2").
 - The change card (a `Row as="button" variant="card"` in a `density-dense`
   `surface-card` box, 32 tall, full column width; the tracking-only card is a
   plain `h-8 px-2` box): chat's
-  `chat.find("footer")` gap (8) and message column (760); ai's cards above it
-  are narrower (`max-w-read`).
+  `chat.find("footer")` gap (8) and message column (760); ai's work and cards
+  above it run the same 760 column.
 - The worktree choice follows the folder rows in [Chat](../chat/DESIGN.md). Check
   direct and worktree modes, the singular dirty notice, a selected subfolder,
   and the empty heading added by AI.

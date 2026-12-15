@@ -1,11 +1,10 @@
 /// <reference types="node" />
 import { arch } from "node:os";
-import { action, TIMED_OUT, v, within } from "@tokamaq/sdk";
+import { runner, TIMED_OUT, v, within } from "@tokamaq/sdk";
 import { agent } from "../contracts";
 import { managedClient, newer, requireManagedPlatform } from "./managed";
 
-export const release = action({
-  on: "caller",
+export const release = runner.action({
   args: {
     windowId: v.string(), agentId: v.string(),
     check: v.boolean(), install: v.optional(v.string()),

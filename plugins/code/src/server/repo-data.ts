@@ -1,79 +1,89 @@
-import { createFunctions, v } from "@tokamaq/sdk";
+import { createRunner, v, type AuthContext, type DatabaseReader, type Id, type ModelForPlacement } from "@tokamaq/sdk";
+import { absoluteWorktreePath, joinWorktreePath } from "../shared/worktree-path";
 import schema from "./schema";
 
-const { internalQuery, mutation, query } = createFunctions(schema);
+type Local = ModelForPlacement<typeof schema, "runner">;
+const { internalQuery, internalMutation, mutation, query } = createRunner(schema);
+const thread = { threadId: v.id("threads") };
+const root = { ...thread, path: v.string() };
 
 function repoDisplayName(folder: string): string {
-  const cleaned = folder.replace(/[\\/]+$/, "");
-  const parts = cleaned.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || cleaned;
+  return folder.split(/[\\/]/).filter(Boolean).at(-1) || folder;
+}
+
+function roots(db: DatabaseReader<Local>, auth: AuthContext, threadId: Id<"threads">) {
+  return db.query("threadRepos").withIndex("by_caller_thread", (q) =>
+    q.eq("userId", auth.user.id).eq("deviceId", auth.device.id).eq("threadId", threadId)).collect();
 }
 
 export const list = query({
-  args: { threadId: v.id("threads") },
-  handler: async (ctx, { threadId }) => {
-    const rows = await ctx.db
-      .query("threadRepos")
-      .withIndex("by_caller_thread", (q) =>
-        q.eq("userId", ctx.auth.user.id).eq("deviceId", ctx.auth.device.id).eq("threadId", threadId),
-      )
-      .collect();
-    return rows
-      .sort((a, b) => a.addedAt - b.addedAt)
-      .map(({ _id, path: repoPath, name, addedAt }) => ({ _id, path: repoPath, name, addedAt }));
+  args: thread,
+  handler: async ({ db, auth }, { threadId }) => (await roots(db, auth, threadId))
+    .filter((row) => !row.primary)
+    .sort((a, b) => a.addedAt - b.addedAt)
+    .map(({ _id, path, name, addedAt }) => ({ _id, path, name, addedAt })),
+});
+
+/** A single local snapshot. No Git, server lookup or branch resolution on file reads. */
+export const ownList = internalQuery({
+  args: thread,
+  async handler({ db, auth }, { threadId }) {
+    const worktree = await db.query("worktrees").withIndex("by_caller", (q) =>
+      q.eq("userId", auth.user.id).eq("deviceId", auth.device.id).eq("threadId", threadId)).first();
+    const rows = await roots(db, auth, threadId);
+    const primary = worktree
+      ? (!worktree.pendingCleanup && worktree.state === "ready" && joinWorktreePath(worktree.path, worktree.prefix))
+      : rows.find((row) => row.primary)?.path;
+    if (!primary) return [];
+    return [
+      { path: primary, name: repoDisplayName(primary), primary: true },
+      ...rows.filter((row) => !row.primary && row.path !== primary)
+        .sort((a, b) => a.addedAt - b.addedAt)
+        .map(({ path, name }) => ({ path, name, primary: false })),
+    ];
   },
 });
 
-export const ownList = internalQuery({
-  args: { threadId: v.id("threads") },
-  handler: async (ctx, { threadId }) => {
-    const rows = await ctx.db
-      .query("threadRepos")
-      .withIndex("by_caller_thread", (q) =>
-        q.eq("userId", ctx.auth.user.id).eq("deviceId", ctx.auth.device.id).eq("threadId", threadId),
-      )
-      .collect();
-    return rows
-      .sort((a, b) => a.addedAt - b.addedAt)
-      .map(({ path: repoPath, name }) => ({ path: repoPath, name }));
+export const bind = internalMutation({
+  args: root,
+  async handler({ db, auth }, { threadId, path }) {
+    if (!absoluteWorktreePath(path)) throw new Error("Choose an absolute folder path.");
+    const rows = await roots(db, auth, threadId);
+    const bound = rows.find((row) => row.primary);
+    if (bound && bound.path !== path) throw new Error("A different root is already bound to this thread.");
+    if (bound) return;
+    const existing = rows.find((row) => row.path === path);
+    if (existing) await db.patch(existing._id, { primary: true });
+    else await db.insert("threadRepos", {
+      threadId, userId: auth.user.id, deviceId: auth.device.id, primary: true,
+      path, name: repoDisplayName(path), addedAt: Date.now(),
+    });
   },
 });
 
 export const attach = mutation({
-  args: { threadId: v.id("threads"), path: v.string() },
-  handler: async (ctx, { threadId, path: rawPath }) => {
-    const cleaned = rawPath.trim().replace(/[\\/]+$/, "");
-    if (!cleaned) throw new Error("Choose a repository folder path.");
-    const existing = await ctx.db
-      .query("threadRepos")
-      .withIndex("by_caller_thread", (q) =>
-        q.eq("userId", ctx.auth.user.id).eq("deviceId", ctx.auth.device.id).eq("threadId", threadId),
-      )
-      .collect();
-    if (existing.some((row) => row.path === cleaned)) return;
-    await ctx.db.insert("threadRepos", {
-      threadId,
-      userId: ctx.auth.user.id,
-      deviceId: ctx.auth.device.id,
-      path: cleaned,
-      name: repoDisplayName(cleaned),
-      addedAt: Date.now(),
+  args: root,
+  async handler({ db, auth }, { threadId, path }) {
+    if (!absoluteWorktreePath(path)) throw new Error("Choose an absolute repository folder path.");
+    const rows = await roots(db, auth, threadId);
+    if (rows.some((row) => row.path === path)) return;
+    if (!rows.some((row) => row.primary)) {
+      const worktree = await db.query("worktrees").withIndex("by_caller", (q) =>
+        q.eq("userId", auth.user.id).eq("deviceId", auth.device.id).eq("threadId", threadId)).first();
+      if (!worktree || worktree.pendingCleanup) throw new Error("This thread has no folder on this device.");
+    }
+    await db.insert("threadRepos", {
+      threadId, userId: auth.user.id, deviceId: auth.device.id,
+      path, name: repoDisplayName(path), addedAt: Date.now(),
     });
   },
 });
 
 export const detach = mutation({
-  args: { threadId: v.id("threads"), path: v.string() },
-  handler: async (ctx, { threadId, path: rawPath }) => {
-    const cleaned = rawPath.trim().replace(/[\\/]+$/, "");
-    const rows = await ctx.db
-      .query("threadRepos")
-      .withIndex("by_caller_thread", (q) =>
-        q.eq("userId", ctx.auth.user.id).eq("deviceId", ctx.auth.device.id).eq("threadId", threadId),
-      )
-      .collect();
-    for (const row of rows) {
-      if (row.path === cleaned) await ctx.db.delete(row._id);
+  args: root,
+  async handler({ db, auth }, { threadId, path }) {
+    for (const row of await roots(db, auth, threadId)) {
+      if (!row.primary && row.path === path) await db.delete(row._id);
     }
   },
 });

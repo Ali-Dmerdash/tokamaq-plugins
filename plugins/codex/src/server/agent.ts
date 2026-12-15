@@ -3,7 +3,7 @@
 import { stat } from "node:fs/promises";
 import { delimiter, dirname } from "node:path";
 import { withAgentLaunch } from "@tokamaq/sdk/agent-launch";
-import { action, provide } from "@tokamaq/sdk";
+import { runner, provide } from "@tokamaq/sdk";
 import * as ai from "plugin:ai/contracts";
 import { resolveRelease } from "./releases";
 import { interruptibleLaunch, locate } from "./agent-start";
@@ -14,8 +14,7 @@ import { codexTurn } from "./turn";
 // The agent's mark, vendored from LobeHub icons (MIT; see icons/LICENSE.md).
 import icon from "./icons/openai.svg" with { type: "text" };
 
-const info = action({
-  on: "caller",
+const info = runner.action({
   handler: async (
     ctx,
     { launchSettings, ...opts }: Parameters<ai.Agent["info"]>[0],
@@ -60,8 +59,7 @@ const info = action({
       : answer;
   },
 });
-const start = action({
-  on: "caller",
+const start = runner.action({
   handler: (ctx, run: ai.Run) => interruptibleLaunch<ai.Run, ai.TurnResult>(run, async (launch) => {
     if (!run.launchSettings) {
       const { choice, revision } = await codexChoice(ctx);
@@ -108,30 +106,24 @@ const start = action({
   }),
 });
 
-const setClient = action({
-  on: "caller",
+const setClient = runner.action({
   handler: (ctx, { client, onlyIfMissing }: { client: ai.ClientChoice; onlyIfMissing?: boolean }) =>
     applyCodexClient(ctx, client, onlyIfMissing),
 });
-const prepareManaged = action({
-  on: "caller",
+const prepareManaged = runner.action({
   handler: (ctx) => prepareManagedCodex(ctx),
 });
-const signInManaged = action({
-  on: "caller",
+const signInManaged = runner.action({
   handler: (ctx) => startCodexSignIn(ctx),
 });
-const managedSignInStatus = action({
-  on: "caller",
+const managedSignInStatus = runner.action({
   handler: (ctx) => readCodexSignInStatus(ctx),
 });
-const signOutManaged = action({
-  on: "caller",
+const signOutManaged = runner.action({
   handler: (ctx) => signOutCodexManaged(ctx),
 });
 
-const managedRelease = action({
-  on: "caller",
+const managedRelease = runner.action({
   handler: (_ctx, { latest }: { latest: boolean }) => resolveRelease(latest),
 });
 

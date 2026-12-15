@@ -123,7 +123,15 @@ function client(): TokamaqClient {
       ) as unknown as JsonValue;
     },
   } as unknown as ClientTransport;
-  return new TokamaqClient(transport);
+  const { action, ...workspace } = transport;
+  return new TokamaqClient(workspace, {
+    action: async () => { throw new Error("AI actions require a direct Runner route"); },
+    runner: {
+      ...workspace,
+      device: async () => "here",
+      action: (name, args) => action!(name, args),
+    },
+  });
 }
 
 /** The closed picker by its "Agent: <name> · <model> · <effort>" text (jsdom drops the space browsers keep). */

@@ -36,6 +36,8 @@ export function createSend(
       const stored = await options.store(text);
       options.drafts.clearSent(key, draft);
       if (stored.warning) {
+        // Refresh a recoverable worktree binding, preserving the original failure.
+        await resolveFolder(client, stored.threadId).catch(() => undefined);
         error.set(stored.warning);
         return;
       }
@@ -64,6 +66,8 @@ export function createSend(
       if (threadId && (await submitDraft({ threadId, text, intent }))) return;
       const stored = await options.store(text);
       if (stored.warning) {
+        // Refresh a recoverable worktree binding, preserving the original failure.
+        await resolveFolder(client, stored.threadId).catch(() => undefined);
         error.set(stored.warning);
         return;
       }

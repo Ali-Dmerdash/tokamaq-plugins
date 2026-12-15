@@ -1,7 +1,6 @@
-import { v, type CallerActionContext } from "@tokamaq/sdk";
+import { runner, v, type CallerActionContext } from "@tokamaq/sdk";
 import { auth } from "../../portable-client.js";
 import { internal } from "./_generated/internal";
-import { action } from "./functions";
 import { disconnectClients } from "./hub";
 import { unseal } from "./oauth-callback";
 import { authOptions, oauthFetch, oauthProvider, revocationEndpoint, type Remote } from "./oauth-client";
@@ -20,8 +19,7 @@ async function target(ctx: CallerActionContext, name: string) {
   return { store, server };
 }
 
-export const start = action({
-  on: "caller",
+export const start = runner.action({
   args: { name: v.string() },
   async handler(ctx, { name }) {
     const { store, server } = await target(ctx, name);
@@ -60,8 +58,7 @@ export const start = action({
   },
 });
 
-export const finish = action({
-  on: "caller",
+export const finish = runner.action({
   args: {
     name: v.string(), hash: v.string(), state: v.optional(v.string()),
     code: v.optional(v.string()), iss: v.optional(v.string()),
@@ -100,8 +97,7 @@ export const finish = action({
   },
 });
 
-export const disconnect = action({
-  on: "caller",
+export const disconnect = runner.action({
   args: { name: v.string() },
   async handler(ctx, { name }) {
     const { store, server } = await target(ctx, name);

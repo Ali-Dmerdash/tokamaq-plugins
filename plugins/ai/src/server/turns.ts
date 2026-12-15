@@ -7,21 +7,23 @@ import {
   type ArgsOf,
   type Id,
   type MutationContext,
+  type ObjectValue,
   type QueryContext,
 } from "@tokamaq/sdk";
 import { api as chat } from "plugin:chat/server";
 import { agentTurnHistory } from "@tokamaq/sdk/agent-turn";
 import { isSendersDevice } from "../shared/turn-shared";
 import { FORCE_STOP_MS } from "../shared/turn-timing";
-import { ACTIVE, mutation, query, view, type Model, type Turn, activeTurnOf, isActive } from "./_functions";
-import { putStep, summary } from "./_steps";
+import { ACTIVE, mutation, query, view, type Model, type Output, type Turn, activeTurnOf, isActive } from "./_functions";
+import { putStep, summary, thinkingTime } from "./_steps";
+import { delegatedRows, recentSteps, thinkingPreview } from "./reply-rows";
 import { save } from "./choices";
 import { folderAccess, requireFolder } from "./folder-access";
 import { append, jsonBytes, line, PLAN_BYTES, TASKS_MAX, TEXT_BYTES } from "./limits";
 import { cancelQueuedTurn, markTurnStop } from "./stop-turn";
-import { boundedError } from "./task-limits";
+import { boundedError, delegatedPrompt } from "./task-limits";
 import { stopParentTasks, taskEnded, taskStarted } from "./task-lifecycle";
-import { access, question, stepReport, task, usage, who } from "./schema";
+import { access, progressFields, question, who } from "./schema";
 
 /**
  * A turn's rows. The sender’s Runner (`run:turn`) calls these mutations on
@@ -39,13 +41,15 @@ const LONG_MESSAGE = "This message is too long to send to the agent. Shorten the
 /** The thread's turns, oldest first, as windows see them. */
 export const list = query({
   args: { threadId: v.string() },
-  handler: async ({ db }, { threadId }) =>
-    (
-      await db
+  handler: async (ctx, { threadId }) => {
+    if (!(await canSee(ctx, threadId))) return [];
+    return (
+      await ctx.db
         .query("turns")
         .withIndex("by_threadId_startedAt", (q) => q.eq("threadId", threadId))
         .collect()
-    ).map(view),
+    ).map((turn) => view(turn, ctx.auth));
+  },
 });
 
 /** Whether the caller can run the thread's agent from this device. */
@@ -71,7 +75,7 @@ export const active = query({
   handler: async (ctx, { threadId }) => {
     if (!threadId || !(await canSee(ctx, threadId))) return null;
     const turn = await activeTurn(ctx.db, threadId);
-    return turn && view(turn);
+    return turn && view(turn, ctx.auth);
   },
 });
 
@@ -81,16 +85,17 @@ export const next = query({
   handler: async ({ db, auth }, { threadId }) => {
     if (await activeTurn(db, threadId)) return null;
     const queued = await firstQueued(db, threadId);
-    return queued && isSendersDevice(queued, auth) ? view(queued) : null;
+    return queued && isSendersDevice(queued, auth) ? view(queued, auth) : null;
   },
 });
 
 /** A draft must go through turn controls if either a running turn or a queue holds the thread. */
 export const pending = query({
   args: { threadId: v.string() },
-  handler: async ({ db }, { threadId }) => {
-    const holder = (await activeTurn(db, threadId)) ?? (await firstQueued(db, threadId));
-    return holder && view(holder);
+  handler: async (ctx, { threadId }) => {
+    if (!threadId || !(await canSee(ctx, threadId))) return null;
+    const holder = (await activeTurn(ctx.db, threadId)) ?? (await firstQueued(ctx.db, threadId));
+    return holder && view(holder, ctx.auth);
   },
 });
 
@@ -108,7 +113,7 @@ export const ready = query({
       seen.add(turn.threadId);
       if (await activeTurn(db, turn.threadId)) continue;
       const head = await firstQueued(db, turn.threadId);
-      if (head && isSendersDevice(head, auth)) heads.push(view(head));
+      if (head && isSendersDevice(head, auth)) heads.push(view(head, auth));
     }
     return heads;
   },
@@ -150,7 +155,9 @@ export async function queueMessage(
  * Everything the replies of a thread draw without being opened, in one live
  * query that every reply in the window shares: each turn (agent, model,
  * state, times, the actions count and the step in progress, tasks, plan,
- * usage) with its helper rows. Thinking, the steps and a helper's answer are
+ * usage) with its helper rows and delegated tasks. A running turn adds its
+ * last few steps and, while it thinks, a short tail of the thinking
+ * (`reply-rows.ts`). The whole thinking, every step and a helper's answer are
  * read when opened (`thinking`, `steps`, `helper`). The latest turns first
  * fill the answer; returned oldest first.
  */
@@ -174,12 +181,15 @@ export const replies = query({
           .withIndex("by_turnId_type_n", (q) => q.eq("turnId", turn._id).eq("type", "helper"))
           .collect()
       ).map(({ text, ...helper }) => ({ ...helper, hasText: text !== undefined }));
-      const delegated = (await ctx.db.query("tasks").withIndex("by_parent", (q) => q.eq("parentTurnId", turn._id)).collect())
-        .map(({ _id, childThreadId, state, agent, usage }) => ({
-          _id, type: "helper" as const, state, agent,
-          ...(childThreadId && { childThreadId: childThreadId as Id<"threads"> }), ...(usage && { usage }),
-        }));
-      const row = { ...view(turn), helpers, delegated };
+      const delegated = await delegatedRows(ctx.db, turn);
+      const live = isActive(turn);
+      const row = {
+        ...view(turn, ctx.auth),
+        helpers,
+        delegated,
+        ...thinkingPreview(turn),
+        ...(live && { recentSteps: await recentSteps(ctx.db, turn._id) }),
+      };
       remaining -= jsonBytes(row);
       if (remaining < 0) break;
       out.push(row);
@@ -213,6 +223,23 @@ export const steps = query({
 export const thinking = query({
   args: { turnId: v.id("turns") },
   handler: async (ctx, { turnId }) => (await visibleTurn(ctx, turnId))?.thinking ?? null,
+});
+
+/** Separate from the transcript and from the list of turn headers. The
+ * producing device can follow its own newer local version while authorized. */
+export const output = query({
+  args: { turnId: v.id("turns") },
+  async handler(ctx, { turnId }) {
+    const turn = await visibleTurn(ctx, turnId);
+    if (!turn?.replyId) return null;
+    const producing = turn.outputVersion !== undefined && isActive(turn) && turn.stoppingAt === undefined;
+    return {
+      key: turnId,
+      version: turn.outputVersion ?? 0,
+      value: turn.text ?? "",
+      ...(producing && isSendersDevice(turn, ctx.auth) && { producer: turn.sender.device }),
+    };
+  },
 });
 
 /** A helper's answer, for its opened row. */
@@ -259,13 +286,15 @@ export const begin = mutation({
     threadId: v.string(),
     messageId: v.string(),
     folder: v.optional(v.string()),
+    /** New callers publish their output through the local Runner database. */
+    published: v.optional(v.boolean()),
     /** Providers without a local channel do not fit history to its frame. */
     skipHistoryFit: v.optional(v.boolean()),
     ...agentSettings,
     /** Chat's reply capability, chosen by the Runner (mutations have no secret randomness). */
     replyToken: v.string(),
   },
-  handler: async (ctx, { threadId, messageId, folder, skipHistoryFit, replyToken, ...settings }) => {
+  handler: async (ctx, { threadId, messageId, folder, published, skipHistoryFit, replyToken, ...settings }) => {
     const { user, device } = ctx.auth;
     const message = await ctx
       .use(chat)
@@ -274,9 +303,12 @@ export const begin = mutation({
     if (message.authorId !== user.id)
       throw new Error("Only the person who sent a message can begin its turn");
     const allowed = await requireFolder(ctx, threadId);
-    if (allowed.kind === "member" && folder !== allowed.path)
+    if (published && folder !== undefined) throw new Error("Published turns require a Runner folder binding");
+    if (!published && allowed.kind === "member" && folder !== allowed.path)
       throw new Error("That folder is not your folder for this thread");
-    const historyFolder = skipHistoryFit ? undefined : folder;
+    // A published turn never sends its path here. Still budget the prompt before
+    // opening a reply; the Runner rechecks it with the real path and launch settings.
+    const historyFolder = skipHistoryFit ? undefined : published ? "" : folder;
     const existing = await ctx.db
       .query("turns")
       .withIndex("by_messageId", (q) => q.eq("messageId", messageId))
@@ -294,7 +326,7 @@ export const begin = mutation({
         await settleQueuedFailure(ctx, existing, LONG_MESSAGE);
         return { turnId: existing._id, state: "failed" as const };
       }
-      await promoteQueued(ctx, existing, replyToken);
+      await promoteQueued(ctx, existing, replyToken, published);
       return input;
     }
     const turnId = await ctx.db.insert("turns", {
@@ -302,7 +334,7 @@ export const begin = mutation({
       messageId,
       sender: { id: user.id, name: user.name, device: device.id },
       ...settings,
-      ...(await openReply(ctx, threadId, settings.agent, replyToken)),
+      ...(await openReply(ctx, threadId, settings.agent, replyToken, published)),
     });
     const turn = (await ctx.db.get(turnId))!;
     const input = await handOver(ctx, turn, message, earlier, historyFolder, settings);
@@ -347,7 +379,7 @@ export const useDiscoveredSettings = mutation({
 async function handOver(
   ctx: MutationContext<Model>,
   turn: Turn,
-  message: { text: string; createdAt: number },
+  message: { text: string; createdAt: number; delegatedBy?: { id: string; name: string } },
   earlier: Turn | undefined,
   folder: string | undefined,
   startSettings: Pick<Turn, "model" | "effort" | "speed" | "mode" | "access">,
@@ -359,20 +391,19 @@ async function handOver(
     threadId: turn.threadId as ArgsOf<typeof chat.getThread>["threadId"],
     ...cutoff,
   });
-  const sessionId =
-    earlier?.sessionId && earlier.agent.id === agent.id && earlier.sender.id === sender.id &&
+  const resume =
+    earlier && earlier.agent.id === agent.id && earlier.sender.id === sender.id &&
     earlier.sender.device === sender.device && await ctx.use(chat).canResumeAfter({
       threadId: turn.threadId as ArgsOf<typeof chat.getThread>["threadId"],
       previousPrompt: earlier.messageId as ArgsOf<typeof chat.readPrompt>["messageId"],
       ...cutoff,
-    }) ? earlier.sessionId : undefined;
+    }) ? earlier : undefined;
   const input = {
     turnId: turn._id,
-    prompt: message.text,
+    prompt: message.delegatedBy ? delegatedPrompt(message.text, message.delegatedBy, sender) : message.text,
     history,
-    ...(sessionId === undefined
-      ? {}
-      : { sessionId, ...(earlier?.sessionHome && { sessionHome: earlier.sessionHome }) }),
+    ...(resume?.outputVersion !== undefined && { resumeFrom: resume._id }),
+    ...(resume?.sessionId && { sessionId: resume.sessionId, ...(resume.sessionHome && { sessionHome: resume.sessionHome }) }),
   };
   const {
     model: pickedModel,
@@ -425,20 +456,24 @@ async function openReply(
   threadId: string,
   agent: Turn["agent"],
   replyToken: string,
+  published?: boolean,
 ) {
   const replyId = await ctx.use(chat).startReply({
     threadId: threadId as ArgsOf<typeof chat.getThread>["threadId"],
     token: replyToken,
     author: { id: `agent:${agent.id}`, name: agent.name },
   });
-  return { replyId, replyToken, state: "running" as const, startedAt: Date.now() };
+  return {
+    replyId, replyToken, state: "running" as const, startedAt: Date.now(),
+    ...(published && { outputVersion: 0, progressVersion: 0 }),
+  };
 }
 
-async function promoteQueued(ctx: MutationContext<Model>, turn: Turn, replyToken: string) {
+async function promoteQueued(ctx: MutationContext<Model>, turn: Turn, replyToken: string, published?: boolean) {
   await ctx
     .use(chat)
     .deliverMessage({ messageId: turn.messageId as ArgsOf<typeof chat.writeReply>["messageId"] });
-  await ctx.db.patch(turn._id, await openReply(ctx, turn.threadId, turn.agent, replyToken));
+  await ctx.db.patch(turn._id, await openReply(ctx, turn.threadId, turn.agent, replyToken, published));
   await taskStarted(ctx.db, turn);
 }
 
@@ -450,7 +485,7 @@ export const queuedForMessage = query({
       .query("turns")
       .withIndex("by_messageId", (q) => q.eq("messageId", messageId))
       .first();
-    return turn?.state === "queued" && isSendersDevice(turn, auth) ? view(turn) : null;
+    return turn?.state === "queued" && isSendersDevice(turn, auth) ? view(turn, auth) : null;
   },
 });
 
@@ -682,26 +717,39 @@ export const answer = mutation({
   },
 });
 
-/**
- * Stores what the agent reported since the last write, while the turn runs:
- * `text` and `thinking` are appended deltas; tasks, plan and usage replace
- * what is stored; steps that changed are added in order or updated in place
- * by key. Fields left out stay as they are. Everything is kept under the
- * limits in `limits.ts`, whatever the caller sends.
- */
+/** The receiving mutation has no direct client entry point. Never let a
+ * different sender, device, row or ended attempt replace this turn's reply. */
+export async function acceptReport(ctx: MutationContext<Model>, row: Output) {
+  const turn = await sendersRunningTurn(ctx, row.turnId);
+  if (turn.stoppingAt !== undefined || !(await canSee(ctx, turn.threadId)))
+    throw new Error("Cannot publish to a stopped or unavailable turn");
+  const bound = "delta" in row ? turn.outputId : turn.progressId;
+  const last = "delta" in row ? turn.outputVersion : turn.progressVersion;
+  if (last === undefined || row.version !== last + 1 || (bound && row._id !== bound))
+    throw new Error("This report does not belong to the current writer");
+  if ("delta" in row) {
+    // Active text is read from turns:output. Updating the Chat message here
+    // would invalidate the entire transcript on every keystroke.
+    await update(ctx.db, turn, {
+      outputId: row._id, outputVersion: row.version, text: append(turn.text ?? "", row.delta, TEXT_BYTES),
+      ...thinkingTime(turn, Date.now(), { text: row.delta }),
+    });
+  } else {
+    await update(ctx.db, turn, {
+      progressId: row._id, progressVersion: row.version,
+      ...await progressPatch(ctx.db, turn, row),
+    });
+  }
+}
+
+/** Older clients can still complete turns started on the original protocol.
+ * A published turn has exactly one write path, even on the sender's device. */
 export const write = mutation({
-  args: {
-    turnId: v.id("turns"),
-    text: v.optional(v.string()),
-    thinking: v.optional(v.string()),
-    tasks: v.optional(v.array(task)),
-    plan: v.optional(v.string()),
-    usage: v.optional(usage),
-    steps: v.optional(v.array(stepReport)),
-  },
-  handler: async (ctx, { turnId, text, thinking, tasks, plan, usage, steps }) => {
+  args: { turnId: v.id("turns"), text: v.optional(v.string()), ...progressFields },
+  handler: async (ctx, { turnId, text, ...reports }) => {
     const turn = await sendersRunningTurn(ctx, turnId);
-    const patch: Partial<Turn> = {};
+    if (turn.outputVersion !== undefined) throw new Error("This turn uses Runner publication");
+    const patch = await progressPatch(ctx.db, turn, { text, ...reports });
     if (text !== undefined) {
       patch.text = append(turn.text ?? "", text, TEXT_BYTES);
       await ctx.use(chat).writeReply({
@@ -710,19 +758,28 @@ export const write = mutation({
         text: patch.text,
       });
     }
-    if (thinking !== undefined) patch.thinking = append(turn.thinking ?? "", thinking, TEXT_BYTES);
-    if (tasks !== undefined)
-      patch.tasks = tasks.slice(0, TASKS_MAX).map((item) => ({ text: line(item.text), state: item.state }));
-    if (plan !== undefined) patch.plan = append("", plan, PLAN_BYTES);
-    if (usage !== undefined) patch.usage = usage;
-    if (steps !== undefined && steps.length > 0) {
-      for (const step of steps) await putStep(ctx.db, turnId, step);
-      Object.assign(patch, await summary(ctx.db, turnId));
-    }
     if (Object.keys(patch).length > 0) await update(ctx.db, turn, patch);
     return null;
   },
 });
+
+async function progressPatch(
+  db: DatabaseWriter<Model>,
+  turn: Turn,
+  { text, thinking, tasks, plan, usage, steps }: ObjectValue<typeof progressFields> & { text?: string },
+) {
+  const patch: Partial<Turn> = thinkingTime(turn, Date.now(), { thinking, text, steps });
+  if (thinking !== undefined) patch.thinking = append(turn.thinking ?? "", thinking, TEXT_BYTES);
+  if (tasks !== undefined)
+    patch.tasks = tasks.slice(0, TASKS_MAX).map((item) => ({ text: line(item.text), state: item.state }));
+  if (plan !== undefined) patch.plan = append("", plan, PLAN_BYTES);
+  if (usage !== undefined) patch.usage = usage;
+  if (steps?.length) {
+    for (const step of steps) await putStep(db, turn._id, step);
+    Object.assign(patch, await summary(db, turn._id));
+  }
+  return patch;
+}
 
 /** Records the first Stop request. Repeat requests must not push back Force stop. */
 export const requestStop = mutation({
@@ -828,7 +885,7 @@ export const finish = mutation({
       current: undefined,
       finishedAt: Date.now(),
       ...((state === "failed" || state === "interrupted") && reason !== undefined ? { error: reason } : {}),
-      ...(sessionId === undefined
+      ...(sessionId === undefined || turn.outputVersion !== undefined
         ? {}
         : { sessionId: line(sessionId), ...(sessionHome && { sessionHome: line(sessionHome) }) }),
     });

@@ -4,7 +4,8 @@ import type { JSX } from "@solidjs/web";
 import { authCaller, isFailure, type Id, type TokamaqClient } from "@tokamaq/sdk";
 import { Region, useClient, usePageTitle, useQuery, useShortcuts, view } from "@tokamaq/sdk/client";
 import { Button, ScrollArea, StatusIcon, icons } from "@tokamaq/ui";
-import { api, type Folder } from "../lib/api";
+import { recentFolders, startLocalThread, useThreadList } from "../lib/thread-folders";
+import { api, type Folder, type Thread } from "../lib/api";
 import { createFollow } from "../lib/follow";
 import { chatIcon } from "../lib/icons";
 import { createSend } from "../lib/send";
@@ -21,14 +22,14 @@ export const Chat = view({ route: "/", icon: chatIcon }, () => {
   const client = useClient();
   const caller = useQuery(client, authCaller, () => ({}));
   const shortcuts = useShortcuts();
-  const threads = useQuery(client, api.threads.list, () => ({}));
-  const current = () => threads.data()?.find((thread) => thread._id === openThread());
+  const threads = useThreadList(() => caller.data());
+  const current = () => threads()?.find((thread) => thread._id === openThread());
   // A thread leaves the screen once it has been listed and then disappears,
   // deleted here or in another window. A thread created a moment ago may not
   // be listed yet, so absence alone does not close it.
   const listed = new Set<string>();
   createEffect(
-    () => threads.data(),
+    () => threads(),
     (list) => {
       if (!list) return;
       for (const thread of list) listed.add(thread._id);
@@ -50,7 +51,7 @@ export const Chat = view({ route: "/", icon: chatIcon }, () => {
     <>
       <Region.Sidebar>
         <ThreadList
-          threads={threads.data()}
+          threads={threads()}
           current={openThread()}
           onOpen={(id) => {
             openThread.set(id);
@@ -64,7 +65,7 @@ export const Chat = view({ route: "/", icon: chatIcon }, () => {
           {(thread) => (
             <Header
               thread={thread()}
-              parentTitle={threads.data()?.find((candidate) => candidate._id === thread().parentThreadId)?.title}
+              parentTitle={threads()?.find((candidate) => candidate._id === thread().parentThreadId)?.title}
               onRename={(title) =>
                 client.mutation(api.threads.rename, { threadId: thread()._id, title }).then(
                   () => {},
@@ -97,7 +98,7 @@ export const Chat = view({ route: "/", icon: chatIcon }, () => {
           {(memberId) => {
             const drafts = createChatState(memberId);
             return (
-              <Show keyed when={openThread()} fallback={<NewThread client={client} drafts={drafts} />}>
+              <Show keyed when={openThread()} fallback={<NewThread client={client} drafts={drafts} threads={threads()} />}>
                 {(threadId: Id<"threads">) => (
                   <OpenThread
                     client={client}
@@ -120,26 +121,28 @@ export const Chat = view({ route: "/", icon: chatIcon }, () => {
  * The new thread: icon, heading, folders and the composer, centred. Nothing is
  * stored until the first Send, which creates the thread and its first message.
  */
-function NewThread(props: { client: TokamaqClient; drafts: ChatState }): JSX.Element {
-  const recent = useQuery(props.client, api.threads.recentFolders, () => ({}));
+function NewThread(props: { client: TokamaqClient; drafts: ChatState; threads?: Thread[] }): JSX.Element {
+  const recent = () => recentFolders(props.threads);
   const sender = createSend(props.client, {
     drafts: props.drafts,
     draftKey: () => NEW_THREAD,
     async store(text) {
       const folder = props.drafts.newFolder();
       const prepared = folder.kind === "chosen" ? await startWithFolder(text, folder.path) : null;
-      const started = prepared ?? await props.client.mutation(api.threads.start, { text, folder });
+      const started = prepared ?? (folder.kind === "chosen"
+        ? await startLocalThread(props.client, text, folder.path)
+        : await props.client.mutation(api.threads.start, { text }));
       openThread.set(started.threadId);
       return { ...started, first: true };
     },
   });
   const folders = () => {
-    const list = recent.data() ?? [];
+    const list = recent();
     const picked = props.drafts.chosenFolder();
     return picked && !list.includes(picked) ? [picked, ...list] : list;
   };
   function pickFolder(folder: Folder) {
-    props.drafts.pickFolder(folder, folder.kind === "chosen" && !(recent.data() ?? []).includes(folder.path));
+    props.drafts.pickFolder(folder, folder.kind === "chosen" && !(recent()).includes(folder.path));
   }
   return (
     <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-8 overflow-y-auto p-12">

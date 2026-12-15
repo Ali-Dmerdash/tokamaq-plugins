@@ -1,11 +1,13 @@
 /// <reference types="node" />
-import { action, fail, v, type AuthContext, type Id } from "@tokamaq/sdk";
+import { runner, fail, pluginOnly, v, type AuthContext, type CallerActionContext, type Id } from "@tokamaq/sdk";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import pathModule, { isAbsolute, join } from "node:path";
 import { isFullLocalPath, joinLocalPath, nativePath } from "./local-path";
-import { memberFolders } from "../../contracts";
+import { localCheckout, memberFolders } from "../../contracts";
 import { api } from "../_generated/api";
+import { plugin } from "../_generated/plugin";
+import { internal } from "../_generated/internal";
 import { query } from "../_functions";
 import { ownsFolder } from "./folder";
 
@@ -32,66 +34,112 @@ export const callerFolder = query({
   },
 });
 
-/** Read only the folder associated with this caller's device, without creating it. */
+/** Legacy member provider. Creator paths are available only in the local database. */
 export const deviceFolder = query({
   args: { threadId: v.id("threads") },
   handler: async (ctx, { threadId }): Promise<string | null> => {
     const thread = await ctx.db.get(threadId);
     if (!thread) return null;
-    if (ownsFolder(thread, ctx.auth)) return thread.folder?.path ?? null;
+    if (ownsFolder(thread, ctx.auth)) return null;
     return suppliedFolder(threadId, ctx.auth);
   },
 });
 
-/**
- * The folder a thread works in on this device, ready to use. Other members
- * get their supplied folder, or null if they have none. For the creator,
- * a "No folder" thread's own folder,
- * `<app data>/no-project/threads/<thread>`, is made and stored the first time
- * it is asked for. The window asks right after
- * the first Send, before announcing it; anything that works in the folder
- * (an agent's turn) asks again, so it never starts without one.
- */
-export const resolve = action({
-  on: "caller",
-  args: { threadId: v.id("threads") },
-  handler: async (ctx, { threadId }) => {
-    const thread = await ctx.runQuery(api.threads.get, { threadId });
-    if (!thread) throw new Error("Thread no longer exists");
-    if (!ownsFolder(thread, ctx.auth)) {
-      const supplied = await ctx.runQuery(api.folders.deviceFolder, { threadId });
-      return supplied === null ? null : expand(supplied);
-    }
-    const folder = thread.folder;
-    if (folder?.kind === "chosen") {
-      const path = expand(folder.path);
-      if (thread.folderOrigin && (!path || !(await stat(path).catch(() => undefined))?.isDirectory()))
+async function saveBinding(
+  ctx: CallerActionContext,
+  threadId: Id<"threads">,
+  input: { kind: "chosen" | "own"; path: string; origin?: string },
+) {
+  await ctx.runMutation(internal["folder-data"].bind, { threadId, ...input });
+  // A worktree already belongs to its provider. Ordinary folders become local
+  // roots for that provider's file viewer without another server round trip.
+  if (!input.origin) {
+    for (const owner of await localCheckout.list(ctx)) await owner.bind({ threadId, path: input.path });
+  }
+}
+
+/** Workspace authorization gates resolution. The result never enters a workspace record. */
+async function resolveHere(ctx: CallerActionContext, threadId: Id<"threads">): Promise<string | null> {
+  const thread = await ctx.runQuery(api.threads.get, { threadId });
+  if (!thread) throw new Error("Thread no longer exists");
+  if (!ownsFolder(thread, ctx.auth)) {
+    const supplied = await ctx.runQuery(api.folders.deviceFolder, { threadId });
+    return supplied === null ? null : expand(supplied);
+  }
+  const linked = thread.linkedDevices?.includes(ctx.auth.device.id);
+  if (!linked && thread.localFolder === "worktree") {
+    for (const provider of await localCheckout.list(ctx)) {
+      const current = await provider.worktree({ threadId });
+      if (!current) continue;
+      await saveBinding(ctx, threadId, { ...current, kind: "chosen" });
+      if (!(await stat(current.path).catch(() => undefined))?.isDirectory())
         throw new Error("This thread’s folder is missing or has moved. Restore or locate it in the thread header.");
-      return path;
+      return current.path;
     }
-    if (folder?.path !== undefined) {
-      const path = expand(folder.path);
-      if (path === null) return null;
-      await mkdir(path, { recursive: true });
-      return path;
-    }
-    // Threads from before folders existed work in a folder of their own, too.
-    const data = appData();
-    const path = join(data ?? join(tmpdir(), "tokamaq"), "no-project", "threads", folderKey(threadId));
-    await mkdir(path, { recursive: true });
-    // A temporary folder is not saved, so the thread gets a lasting one once the client
-    // provides its data folder.
-    if (data) await ctx.runMutation(api.threads.setFolder, { threadId, path });
-    return path;
+    throw new Error("This thread has no linked worktree on this device.");
+  }
+  const saved = await ctx.runQuery(internal["folder-data"].get, { threadId });
+  if (linked || thread.localFolder === "chosen") {
+    if (!saved || saved.kind !== "chosen") throw new Error("Attach this thread’s folder on this device.");
+    if (!(await stat(saved.path).catch(() => undefined))?.isDirectory())
+      throw new Error("This thread’s folder is missing or has moved.");
+    await saveBinding(ctx, threadId, { kind: "chosen", path: saved.path });
+    return saved.path;
+  }
+  const data = appData();
+  const path = saved?.path ?? join(data ?? join(tmpdir(), "tokamaq"), "no-project", "threads", folderKey(threadId));
+  await mkdir(path, { recursive: true });
+  if (data) await saveBinding(ctx, threadId, { kind: "own", path });
+  return path;
+}
+
+export const resolve = runner.action({
+  args: { threadId: v.id("threads") },
+  handler: (ctx, { threadId }) => resolveHere(ctx, threadId),
+});
+
+/** An explicit local choice on another device owned by the creator. */
+export const attach = runner.action({
+  args: { threadId: v.id("threads"), path: v.string() },
+  async handler(ctx, { threadId, path }) {
+    const full = expand(path);
+    if (!full || !(await stat(full).catch(() => undefined))?.isDirectory())
+      throw new Error("Choose an existing folder on this device.");
+    await ctx.runMutation(api.threads.linkDevice, { threadId });
+    await saveBinding(ctx, threadId, { kind: "chosen", path: full });
   },
 });
 
-/**
- * Turns a typed folder into the absolute path stored on a thread: expands `~`
- * and refuses anything that is not an existing folder on this computer.
- */
-export const check = action({
-  on: "caller",
+export const startLocal = runner.action({
+  args: { text: v.string(), path: v.string() },
+  async handler(ctx, { text, path }) {
+    const full = expand(path);
+    if (!full || !(await stat(full).catch(() => undefined))?.isDirectory()) throw new Error("Choose an existing folder on this device.");
+    const started = await ctx.runMutation(api.threads.start, { text, localFolder: "chosen" });
+    try {
+      await saveBinding(ctx, started.threadId, { path: full, kind: "chosen" });
+      return started;
+    } catch {
+      return { ...started, warning: "The thread was saved, but its local folder could not be attached." };
+    }
+  },
+});
+
+/** Shared-folder delegation inherits the parent binding on this device only. */
+export const startLocalTask = pluginOnly(runner.action({
+  args: { text: v.string(), delegatedBy: v.optional(v.object({ id: v.string(), name: v.string() })) },
+  async handler(ctx, args) {
+    const parent = ctx.call.threadId;
+    const folder = parent && await resolveHere(ctx, parent);
+    if (!folder) throw new Error("The parent thread has no local folder.");
+    const started = await ctx.runMutation(plugin.threads.startTask, { ...args, localFolder: "chosen" });
+    await saveBinding(ctx, started.threadId, { kind: "chosen", path: folder });
+    return { ...started, folder };
+  },
+}));
+
+/** Expand and validate the user's choice on the Runner, before binding it. */
+export const check = runner.action({
   args: { path: v.string() },
   handler: async (_ctx, { path }) => {
     const full = expand(path.trim());

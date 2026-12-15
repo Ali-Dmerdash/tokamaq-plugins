@@ -1,17 +1,12 @@
-import { action, pluginOnly, v, type DatabaseReader, type Doc, type Id, type MutationContext } from "@tokamaq/sdk";
+import { runner, pluginOnly, v, type CallerActionContext, type DatabaseReader, type Doc, type Id, type MutationContext } from "@tokamaq/sdk";
 import { threadDeletedLocal, threadDeletedServer } from "../../contracts";
 import { api } from "../_generated/api";
-import { folder, isFullPath, ownsFolder } from "../folders/folder";
+import { internal } from "../_generated/internal";
 import { mutation, nonempty, query, thread, threadCreatorId, type Model } from "../_functions";
 
 export const list = query({
   handler: ({ db }) => db.query("threads").withIndex("by_updatedAt").order("desc").collect(),
 });
-
-/** How many folders the new thread offers as starting points. */
-const RECENT_FOLDERS = 3;
-/** Threads read to find them; older folders drop off the list. */
-const RECENT_SCAN = 200;
 
 /** One thread, for the creator's Runner to find its folder. */
 export const get = query({
@@ -40,7 +35,12 @@ export const creator = query({
  * `{ kind: "own" }` is "No folder": the creator's Runner makes that folder
  * (`folders:resolve`) before anything works in it.
  */
-const startArgs = { text: v.string(), folder, folderOrigin: v.optional(v.string()) };
+// Folder paths never cross the workspace boundary, even during creation.
+const startArgs = {
+  text: v.string(),
+  folder: v.optional(v.object({ kind: v.literal("own") })),
+  localFolder: v.optional(v.union(v.literal("chosen"), v.literal("worktree"))),
+};
 
 export const start = mutation({
   args: startArgs,
@@ -48,30 +48,32 @@ export const start = mutation({
 });
 
 export const startTask = pluginOnly(mutation({
-  args: startArgs,
-  async handler(ctx, input) {
+  args: { ...startArgs, delegatedBy: v.optional(v.object({ id: v.string(), name: v.string() })) },
+  async handler(ctx, { delegatedBy, ...input }) {
     const parentId = ctx.call.threadId;
     if (!parentId) throw new Error("A task needs a parent thread");
     const parent = await creatorsThread(ctx.db, parentId, ctx.auth.user.id, "delegate from it");
     if (parent.parentThreadId) throw new Error("A child thread cannot delegate");
-    return startThread(ctx, input, parentId);
+    return startThread(ctx, input, parentId, delegatedBy && {
+      id: delegatedBy.id.slice(0, 200), name: delegatedBy.name.replace(/\s+/g, " ").trim().slice(0, 120),
+    });
   },
 }));
 
 async function startThread(
   { db, auth }: MutationContext<Model>,
-  { text, folder, folderOrigin }: { text: string; folder: { kind: "chosen"; path: string } | { kind: "own" }; folderOrigin?: string },
+  { text, localFolder }: { text: string; localFolder?: "chosen" | "worktree" },
   parentThreadId?: Id<"threads">,
+  delegatedBy?: { id: string; name: string },
 ) {
   const content = nonempty(text);
   const now = Date.now();
   const threadId = await db.insert("threads", {
     title: titleFrom(content),
     ...(parentThreadId && { parentThreadId }),
-    folder: folder.kind === "chosen" ? { kind: "chosen", path: fullPath(folder.path) } : { kind: "own" },
-    ...(folder.kind === "chosen"
-      ? { folderDevice: auth.device.id, ...(folderOrigin === undefined ? {} : { folderOrigin: fullPath(folderOrigin) }) }
-      : {}),
+    folder: { kind: "own" },
+    folderDevice: auth.device.id,
+    ...(localFolder && { localFolder }),
     createdBy: auth.user.id,
     createdAt: now,
     updatedAt: now,
@@ -82,67 +84,17 @@ async function startThread(
     author: { id: auth.user.id, name: auth.user.name },
     parts: [{ type: "text", text: content }],
     ...(parentThreadId && { taskPrompt: true as const }),
+    ...(parentThreadId && delegatedBy?.name && { delegatedBy }),
     status: parentThreadId ? "queued" : "complete",
     createdAt: now,
   });
   return { threadId, messageId };
 }
 
-/**
- * Stores the path of a "No folder" thread's own folder, once, made by its
- * creator's Runner. Only the creator may: the folder is on their computer,
- * and their agent works in it.
- */
-export const setFolder = mutation({
-  args: { threadId: v.id("threads"), path: v.string() },
-  handler: async ({ db, auth }, { threadId, path }) => {
-    const current = await creatorsThread(db, threadId, auth.user.id, "set its folder");
-    // Threads from before folders existed have none and get an own folder too.
-    if (current.folder && (current.folder.kind !== "own" || current.folder.path !== undefined))
-      throw new Error("This thread already has a folder");
-    return db.patch(threadId, { folder: { kind: "own", path: fullPath(path) }, folderDevice: auth.device.id });
-  },
-});
-
-export const relocateFolder = pluginOnly(mutation({
-  args: { threadId: v.id("threads"), previousPath: v.string(), path: v.string() },
-  handler: async ({ db, auth }, { threadId, previousPath, path }) => {
-    const current = await thread(db, threadId);
-    if (!ownsFolder(current, auth) || !current.folderOrigin ||
-        current.folder?.kind !== "chosen" || current.folder.path !== previousPath)
-      throw new Error("This thread’s folder cannot be moved on this device.");
-    return db.patch(threadId, { folder: { kind: "chosen", path: fullPath(path) } });
-  },
-}));
-
-/** The caller's most recently chosen folders, newest first; own folders are left out. */
-export const recentFolders = query({
-  handler: async ({ db, auth }) => {
-    const folders: string[] = [];
-    for (const row of await db.query("threads").withIndex("by_updatedAt").order("desc").take(RECENT_SCAN)) {
-      if (row.folder?.kind !== "chosen" || !ownsFolder(row, auth)) continue;
-      const origin = row.folderOrigin ?? row.folder.path;
-      if (!folders.includes(origin)) folders.push(origin);
-      if (folders.length === RECENT_FOLDERS) break;
-    }
-    return folders;
-  },
-});
-
 /** The first line of the first message, cut to a title's length. */
 function titleFrom(text: string) {
   const line = text.split("\n", 1)[0]!.replace(/[\p{Cc}\p{Bidi_Control}]/gu, "").trim();
   return Array.from(line).slice(0, 80).join("");
-}
-
-/**
- * A folder is an absolute path on its creator's computer. `~` is expanded by
- * a caller action on that computer before it is stored; a browser stores what it was given.
- */
-function fullPath(path: string) {
-  const value = nonempty(path);
-  if (!isFullPath(value)) throw new Error("A folder must be a full path");
-  return value;
 }
 
 export const rename = mutation({
@@ -154,12 +106,28 @@ export const rename = mutation({
   },
 });
 
+/** Only register the authenticated device; no path or supplied device id crosses the wire. */
+export const linkDevice = mutation({
+  args: { threadId: v.id("threads") },
+  async handler({ db, auth }, { threadId }) {
+    const current = await creatorsThread(db, threadId, auth.user.id, "attach a folder to it");
+    if (current.folderDevice === auth.device.id) throw new Error("This device already owns the original checkout.");
+    const devices = current.linkedDevices ?? [];
+    if (!devices.includes(auth.device.id)) await db.patch(threadId, { linkedDevices: [...devices, auth.device.id] });
+  },
+});
+
 export const remove = mutation({
   args: { threadId: v.id("threads") },
   handler: async (ctx, { threadId }) => {
     const { db } = ctx;
-    await creatorsThread(db, threadId, ctx.auth.user.id, "delete it");
+    const current = await creatorsThread(db, threadId, ctx.auth.user.id, "delete it");
     for (const hook of await threadDeletedServer.list()) await hook.after({ threadId });
+    const devices = new Set(current.linkedDevices ?? []);
+    if (current.folderDevice) devices.add(current.folderDevice);
+    for (const deviceId of devices) {
+      await db.insert("cleanupRequests", { threadId, userId: ctx.auth.user.id, deviceId });
+    }
     for (const message of await db
       .query("messages")
       .withIndex("by_threadId_createdAt", (q) => q.eq("threadId", threadId))
@@ -170,14 +138,25 @@ export const remove = mutation({
   },
 });
 
-/** Desktop deletion can also clean up things plugins kept on this computer. */
-export const removeLocal = action({
-  on: "caller",
+export const pendingCleanup = query({
+  handler: async ({ db, auth }) => (await db.query("cleanupRequests")
+    .withIndex("by_caller_thread", (q) => q.eq("userId", auth.user.id).eq("deviceId", auth.device.id))
+    .collect()).map((request) => request.threadId),
+});
+
+/** Only this caller may retire a cleanup request addressed to their own device. */
+export const acknowledgeCleanup = mutation({
   args: { threadId: v.id("threads") },
-  handler: async (ctx, { threadId }) => {
-    const current = await ctx.runQuery(api.threads.get, { threadId });
-    await ctx.runMutation(api.threads.remove, { threadId });
-    if (!current) return null;
+  async handler({ db, auth }, { threadId }) {
+    const row = await db.query("cleanupRequests").withIndex("by_caller_thread", (q) =>
+      q.eq("userId", auth.user.id).eq("deviceId", auth.device.id).eq("threadId", threadId)).first();
+    if (row) await db.delete(row._id);
+  },
+});
+
+/** A remote delete can only clean the device that owns the binding. */
+async function cleanLocal(ctx: CallerActionContext, threadId: Id<"threads">) {
+    const binding = await ctx.runQuery(internal["folder-data"].get, { threadId });
     let cleaned = true;
     const warnings: string[] = [];
     function cleanupFailed(cause: unknown) {
@@ -189,8 +168,8 @@ export const removeLocal = action({
       const hooks = await threadDeletedLocal.list(ctx, {
         onUnavailable: ({ message }) => cleanupFailed(message),
       });
-      const folder = ownsFolder(current, ctx.auth) ? current.folder?.path : undefined;
-      const folderOrigin = folder === undefined ? undefined : current.folderOrigin;
+      const folder = binding?.path;
+      const folderOrigin = binding?.origin;
       const event = {
         threadId, ...(folder === undefined ? {} : { folder }),
         ...(folderOrigin === undefined ? {} : { folderOrigin }),
@@ -208,13 +187,33 @@ export const removeLocal = action({
     } catch (cause) {
       cleanupFailed(cause);
     }
+    if (cleaned) await ctx.runMutation(internal["folder-data"].forget, { threadId }).catch(cleanupFailed);
+    if (cleaned) await ctx.runMutation(api.threads.acknowledgeCleanup, { threadId });
     if (!cleaned) warnings.push("The thread was deleted, but some of its local data couldn't be removed.");
+    return warnings;
+}
+
+export const cleanupPending = runner.action({
+  handler: async (ctx) => {
+    const warnings: string[] = [];
+    for (const threadId of await ctx.runQuery(api.threads.pendingCleanup, {}))
+      warnings.push(...await cleanLocal(ctx, threadId));
+    return warnings;
+  },
+});
+
+export const removeLocal = runner.action({
+  args: { threadId: v.id("threads") },
+  async handler(ctx, { threadId }) {
+    await ctx.runMutation(api.threads.remove, { threadId });
+    if (!(await ctx.runQuery(api.threads.pendingCleanup, {})).includes(threadId)) return null;
+    const warnings = await cleanLocal(ctx, threadId);
     return warnings.length ? { warning: warnings.join(" ") } : null;
   },
 });
 
 /** What the creator alone may do to a thread, as the refusal says it ("rename it"). */
-type CreatorAction = "delegate from it" | "set its folder" | "rename it" | "delete it";
+type CreatorAction = "attach a folder to it" | "delegate from it" | "rename it" | "delete it";
 
 /** The thread, if `userId` started it; otherwise refuses `action`. */
 async function creatorsThread(

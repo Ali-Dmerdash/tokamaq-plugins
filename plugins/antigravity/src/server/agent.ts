@@ -2,7 +2,7 @@
 import { lstat, mkdir, readdir, readFile, rmdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  action,
+  runner,
   isFailure,
   provide,
   TIMED_OUT,
@@ -158,8 +158,7 @@ async function missingManaged(ctx: CallerActionContext) {
     unwrap(await api.managedNeedsDownload({ agentId: "antigravity", pinned: pins }));
 }
 
-const prepareManaged = action({
-  on: "caller",
+const prepareManaged = runner.action({
   handler: async (ctx) => {
     if (!await missingManaged(ctx)) return;
     const result = await resolveLaunch(ctx);
@@ -167,8 +166,7 @@ const prepareManaged = action({
   },
 });
 
-const info = action({
-  on: "caller",
+const info = runner.action({
   handler: async (ctx, opts: Parameters<ai.Agent["info"]>[0]): Promise<ai.Info> => {
     const deadline = opts.setupDeadline ?? opts.startupDeadline;
     if (deadline === undefined && await missingManaged(ctx))
@@ -224,8 +222,7 @@ const info = action({
   },
 });
 
-const setClient = action({
-  on: "caller",
+const setClient = runner.action({
   args: { client: v.union(v.literal("own"), v.literal("managed")), onlyIfMissing: v.optional(v.boolean()) },
   handler: async (ctx, { client, onlyIfMissing }) =>
     unwrap(await ctx.use(aiApi).managedSetClient({ agentId: "antigravity", client, onlyIfMissing: onlyIfMissing ?? false })),
@@ -247,8 +244,7 @@ async function stopChild(child: Pick<RunningProcess, "exited" | "stop">, graceMs
   }
 }
 
-const signInManaged = action({
-  on: "caller",
+const signInManaged = runner.action({
   args: {},
   handler: async (ctx): Promise<ai.ManagedSignInState> => {
     if (process.platform === "win32") throw new Error("Managed clients are not available on Windows yet.");
@@ -303,8 +299,7 @@ const signInManaged = action({
   },
 });
 
-const managedSignInStatus = action({
-  on: "caller",
+const managedSignInStatus = runner.action({
   args: {},
   handler: async (ctx): Promise<ai.ManagedSignInState | null> => {
     if (process.platform === "win32") return null;
@@ -314,8 +309,7 @@ const managedSignInStatus = action({
   },
 });
 
-const finishSignInManaged = action({
-  on: "caller",
+const finishSignInManaged = runner.action({
   args: { input: v.string() },
   handler: async (ctx, { input }) => {
     const { choice, home } = unwrap(await ctx.use(aiApi).managedChoice({ agentId: "antigravity" }));
@@ -327,8 +321,7 @@ const finishSignInManaged = action({
   },
 });
 
-const signOutManaged = action({
-  on: "caller",
+const signOutManaged = runner.action({
   args: {},
   handler: async (ctx) => {
     if (process.platform === "win32") return;
@@ -391,8 +384,7 @@ async function withTurnMcp<T>(
   }
 }
 
-const start = action({
-  on: "caller",
+const start = runner.action({
   handler: async (ctx, run: ai.Run): Promise<ai.TurnResult> => {
     const launch = await resolveLaunch(ctx, run.startupDeadline);
     if (!launch.ok) throw new Error(launch.message ?? "Antigravity CLI (agy) is not installed.");
@@ -476,8 +468,7 @@ const start = action({
   },
 });
 
-const managedRelease = action({
-  on: "caller",
+const managedRelease = runner.action({
   handler: (_ctx, { latest }: { latest: boolean }) => resolveRelease(latest),
 });
 

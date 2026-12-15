@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import { cp, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createApi } from "../../node_modules/@tokamaq/sdk/src/index.ts";
+import { api as chat } from "../../plugins/chat/src/server/_generated/api.ts";
+import { api as code } from "../../plugins/code/src/server/_generated/api.ts";
 import { signedIn } from "./signed-in.mjs";
-import { begin as beginTurn, finish } from "./turn-functions.mjs";
+import { beginPublished, finish, installOutputClient, publish } from "./turn-functions.mjs";
 import { git, until } from "./code-sync-support.mjs";
 import { rpc } from "../support/mcp-fixtures.mjs";
 import { redact } from "../runner/solo/tool-activity.mjs";
 import { cleanScratch } from "../support/scratch.mjs";
 
-const ai = createApi("ai"), chat = createApi("chat");
-const aiProbe = ai["task-state-probe"], chatProbe = chat["task-state-probe"];
+const ai = createApi("ai");
+const aiProbe = ai["task-state-probe"], chatProbe = createApi("chat")["task-state-probe"];
 try {
   await directDelegation();
 } catch (error) {
@@ -22,6 +24,7 @@ async function directDelegation() {
   const h = await signedIn({
     name: "task-functions", binary: process.env.TOKAMAQ_TEST_SERVER_BIN, plugins: ["code", "mcp"],
     async prepare(sources) {
+      await installOutputClient(sources);
       for (const [file, module, target] of [
         ["ai-mcp-client.ts", "ai", "test-mcp-client.ts"],
         ["ai-task-state.ts", "ai", "task-state-probe.ts"],
@@ -31,7 +34,7 @@ async function directDelegation() {
     },
   });
   const bridge = ai["test-mcp-client"];
-  const mcp = createApi("mcp"), code = createApi("code");
+  const mcp = createApi("mcp");
   try {
     const app = await h.privateRunner("local");
     const { client } = app;
@@ -53,9 +56,9 @@ async function directDelegation() {
     }
     assert.ok(!offered.some(({ functionName }) =>
       ["chat/threads:start", "code/worktrees:start", "code/worktree-data:begin"].includes(functionName)));
-    const start = (text, access = "full") => client.mutation(chat.threads.start, { text, folder: { kind: "chosen", path: folder } })
-      .then(async (thread) => ({ ...thread, ...await beginTurn(client, { ...thread, folder, access }) }));
-    const open = ({ threadId, turnId, folder: currentFolder = folder }) => client.action(bridge.open, { threadId, turnId, folder: currentFolder });
+    const start = (text, access = "full") => client.action(chat.folders.startLocal, { text, path: folder })
+      .then(async (thread) => ({ ...thread, ...await beginPublished(client, { ...thread, access }) }));
+    const open = ({ threadId, turnId }) => client.action(bridge.open, { threadId, turnId });
     const close = ({ threadId }, { id }) => client.action(bridge.close, { threadId, id });
     const endpoint = app.http + "/plugins/mcp/turn";
     const tool = async (session, name, args) => {
@@ -98,17 +101,23 @@ async function directDelegation() {
     await toggle("cancel", true);
 
     const scope = { threadId: parent.threadId, parentTurnId: parent.turnId };
-    const reserve = (workspace = "worktree", current = scope) => client.action(bridge.reserveTask, { ...current, workspace });
+    const reserve = (workspace = "worktree", current = scope, title) =>
+      client.action(bridge.reserveTask, { ...current, workspace, ...(title && { title }) });
     const attach = (threadId, taskId, text, workspace) => client.action(bridge.attachTask, { threadId, taskId, text, workspace });
     const child = async (text, workspace = "worktree", current = scope) => {
-      const { taskId } = await reserve(workspace, current);
+      const { taskId } = await reserve(workspace, current, text);
       assert.ok(taskId);
-      return attach(current.threadId, taskId, text, workspace);
+      const child = await attach(current.threadId, taskId, text, workspace);
+      assert.equal(Object.hasOwn(child.task, "folder"), false, "shared tasks must not contain device paths");
+      const path = await client.action(chat.folders.resolve, { threadId: child.task.childThreadId });
+      assert.equal(typeof path, "string", "the child must have a Runner folder binding");
+      if (workspace === "shared") assert.equal(path, folder);
+      return { ...child, folder: path };
     };
     const a = await child("Running child");
     const b = await child("Queued child");
     assert.match((await reserve()).error, /two active tasks/);
-    assert.equal(await Bun.file(join(a.task.folder, "notes.txt")).text(), "Committed notes\n");
+    assert.equal(await Bun.file(join(a.folder, "notes.txt")).text(), "Committed notes\n");
     assert.equal((await tool(session, "status", { taskId: a.task._id })).state, "starting");
     assert.match((await tool(ask.session, "status", { taskId: a.task._id })).error, /does not belong/);
     assert.match((await tool(ask.session, "cancel", { taskId: a.task._id })).error, /does not belong/);
@@ -117,13 +126,13 @@ async function directDelegation() {
     for (const method of ["status", "cancel"])
       assert.match((await client.action(ai.tasks[method], { taskId: a.task._id })).error, /running parent thread/);
     await assert.rejects(client.action(ai.tasks.delegate, { ...taskArgs, threadId: parent.threadId }));
-    const turn = await beginTurn(client, { threadId: a.task.childThreadId, messageId: a.messageId, folder: a.task.folder });
+    const turn = await beginPublished(client, { threadId: a.task.childThreadId, messageId: a.messageId });
     assert.equal(turn.turnId, a.task.childTurnId);
     assert.equal((await tool(session, "status", { taskId: a.task._id })).state, "running");
-    const childSession = await open({ threadId: a.task.childThreadId, turnId: turn.turnId, folder: a.task.folder });
+    const childSession = await open({ threadId: a.task.childThreadId, turnId: turn.turnId });
     await denied(childSession.session);
     assert.match(await refusal(childSession.session), /child thread cannot/i);
-    await writeFile(join(a.task.folder, "notes.txt"), "Child edit\n");
+    await writeFile(join(a.folder, "notes.txt"), "Child edit\n");
     assert.equal(await Bun.file(sourceFile).text(), "Dirty notes in the parent\n");
 
     assert.equal((await tool(session, "cancel", { taskId: b.task._id })).state, "stopped");
@@ -143,7 +152,7 @@ async function directDelegation() {
     assert.equal((await client.query(ai.turns.list, dArgs))[0].state, "stopped");
     assert.equal((await client.query(chat.messages.list, dArgs))[0].status, "cancelled");
     assert.equal((await client.query(chat.threads.get, dArgs)).parentThreadId, parent.threadId);
-    assert.equal(await Bun.file(join(a.task.folder, "notes.txt")).text(), "Child edit\n");
+    assert.equal(await Bun.file(join(a.folder, "notes.txt")).text(), "Child edit\n");
     await finish(client, askParent.turnId);
     await close(askParent, ask);
     for (const workspace of ["shared", "worktree"]) {
@@ -195,26 +204,36 @@ async function directDelegation() {
     const deletionScope = { threadId: deletedParent.threadId, parentTurnId: deletedParent.turnId };
     const runningChild = await child("Child of deleted parent", "shared", deletionScope);
     const runningScope = { threadId: runningChild.task.childThreadId };
-    const childTurn = await beginTurn(client, { ...runningScope, messageId: runningChild.messageId, folder });
+    const childTurn = await beginPublished(client, { ...runningScope, messageId: runningChild.messageId });
     assert.equal(childTurn.turnId, runningChild.task.childTurnId);
+    await delegatedAttribution(client, runningScope, childTurn, "Child of deleted parent");
+    const [deletionReply] = await client.query(ai.turns.replies, { threadId: deletedParent.threadId });
+    assert.deepEqual(
+      deletionReply.delegated.map(({ title, modelName, createdAt }) => ({ title, modelName, started: createdAt > 0 })),
+      [{ title: "Child of deleted parent", modelName: "6.3 Astra", started: true }],
+    );
+    assert.deepEqual(deletionReply.recentSteps, []);
     assert.equal(await client.action(chat.threads.removeLocal, { threadId: deletedParent.threadId }), null);
     const [stopping] = await client.query(ai.turns.list, runningScope);
     assert.equal(stopping._id, childTurn.turnId);
     assert.ok(stopping.stoppingAt || stopping.state === "stopped");
+    const [stoppedReply] = await client.query(ai.turns.replies, runningScope);
+    assert.deepEqual(Object.keys(stoppedReply.stoppedBy).sort(), ["id", "name"]);
     assert.equal(await finish(client, childTurn.turnId), "stopped");
 
     const nested = await client.action(code.worktrees.start, { folder, text: "Clean worktree parent" });
     assert.ok(nested?.threadId && !nested.warning);
-    const nestedTurn = await beginTurn(client, { threadId: nested.threadId, messageId: nested.messageId, folder: nested.folder });
+    const nestedTurn = await beginPublished(client, { threadId: nested.threadId, messageId: nested.messageId });
     const nestedParent = { ...nested, ...nestedTurn };
     const nestedSession = await open(nestedParent);
     const nestedChild = await child("Keep my worktree", "worktree", {
       threadId: nested.threadId, parentTurnId: nestedTurn.turnId,
     });
     const nestedScope = { threadId: nestedChild.task.childThreadId };
-    const nestedChildTurn = await beginTurn(client, {
-      ...nestedScope, messageId: nestedChild.messageId, folder: nestedChild.task.folder,
+    const nestedChildTurn = await beginPublished(client, {
+      ...nestedScope, messageId: nestedChild.messageId,
     });
+    await delegatedAttribution(client, nestedScope, nestedChildTurn, "Keep my worktree");
     assert.equal(await finish(client, nestedChildTurn.turnId), "done");
     assert.equal((await tool(nestedSession.session, "status", { taskId: nestedChild.task._id })).state, "done");
     await finish(client, nestedTurn.turnId);
@@ -223,12 +242,12 @@ async function directDelegation() {
     await assert.rejects(stat(nested.folder), { code: "ENOENT" });
     const worktreeStatus = () => client.action(code.worktrees.status, nestedScope);
     assert.equal((await worktreeStatus()).state, "ready");
-    await cleanScratch(nestedChild.task.folder);
+    await cleanScratch(nestedChild.folder);
     assert.equal((await worktreeStatus()).state, "missing");
     await client.action(code.worktrees.restore, nestedScope);
     assert.equal((await worktreeStatus()).state, "ready");
     assert.equal(await client.action(chat.threads.removeLocal, nestedScope), null);
-    await assert.rejects(stat(nestedChild.task.folder), { code: "ENOENT" });
+    await assert.rejects(stat(nestedChild.folder), { code: "ENOENT" });
     console.log("PASS Direct delegation limits, thread and device scope, worktree isolation and Stop cascade");
     await restartWithUnfinishedTask(h);
     await queuedChildStop(h);
@@ -237,21 +256,33 @@ async function directDelegation() {
   }
 }
 
+/**
+ * A delegated child's first prompt is signed by the parent agent (chat's
+ * message keeps the person as author), and the child agent is told so.
+ */
+async function delegatedAttribution(client, scope, begun, text) {
+  const [first] = await client.query(chat.messages.list, scope);
+  assert.deepEqual(first.delegatedBy, { id: "agent:codex", name: "Fixture Neon" });
+  assert.equal(first.parts[0].text, text);
+  assert.match(begun.prompt, /^\[Delegated task\. Fixture Neon, the agent in the parent thread, wrote this brief on behalf of /);
+  assert.ok(begun.prompt.endsWith(`\n\n${text}`));
+}
+
 async function restartWithUnfinishedTask(h) {
   let app = await h.privateRunner("restart-tasks");
   const client = () => app.client;
   const folder = await h.folder("restart-project");
-  const start = (text) => client().mutation(chat.threads.start, { text, folder: { kind: "chosen", path: folder } });
+  const start = (text) => client().action(chat.folders.startLocal, { text, path: folder });
   const parent = await start("Interrupted parent"), child = await start("Queued child");
   const { turnId } = await client().mutation(ai.turns.begin, {
-    ...parent, folder, skipHistoryFit: true, agent: { id: "codex", name: "Codex" }, model: "codex",
+    ...parent, published: true, skipHistoryFit: true, agent: { id: "codex", name: "Codex" }, model: "codex",
     access: "full", replyToken: "ab".repeat(32),
   });
   await client().mutation(chatProbe.seedChild, {
     parentThreadId: parent.threadId, childThreadId: child.threadId, messageId: child.messageId,
   });
   const childTurnId = await client().mutation(aiProbe.seedQueued, {
-    parentTurnId: turnId, childThreadId: child.threadId, messageId: child.messageId, folder,
+    parentTurnId: turnId, childThreadId: child.threadId, messageId: child.messageId,
   });
   const childRow = async () => (await client().query(ai.turns.list, { threadId: child.threadId }))[0];
   assert.equal((await childRow()).state, "queued");
@@ -273,24 +304,22 @@ async function restartWithUnfinishedTask(h) {
 async function queuedChildStop(h) {
   const folder = await h.folder("shared-tasks");
   const address = await h.serve("shared-server", { shared: true });
-  const owner = await h.connect(address);
+  const owner = await h.connect(address, { token: await h.ownerDevice(address, "Task Runner"), local: true, attach: true });
   const { key } = await h.signInMember(address, "Noor");
   const member = await h.connect(address, { token: key });
-  const start = (text) => owner.mutation(chat.threads.start, { text, folder: { kind: "chosen", path: folder } });
-  const begin = (thread) => beginTurn(owner, { ...thread, folder });
+  const start = (text) => owner.action(chat.folders.startLocal, { text, path: folder });
+  const begin = (thread) => beginPublished(owner, { ...thread });
   const parent = await start("Parent"), child = await start("Child");
   const { turnId } = await begin(parent);
-  await owner.mutation(chat["task-state-probe"].seedChild, {
+  await owner.mutation(chatProbe.seedChild, {
     parentThreadId: parent.threadId, childThreadId: child.threadId, messageId: child.messageId,
   });
-  const childTurnId = await owner.mutation(ai["task-state-probe"].seedQueued, {
-    parentTurnId: turnId, childThreadId: child.threadId, messageId: child.messageId, folder,
+  const childTurnId = await owner.mutation(aiProbe.seedQueued, {
+    parentTurnId: turnId, childThreadId: child.threadId, messageId: child.messageId,
   });
   const childTurn = async () => (await owner.query(ai.turns.list, { threadId: child.threadId })).find(({ _id }) => _id === childTurnId);
   assert.equal((await childTurn()).state, "queued");
-  await assert.rejects(member.mutation(chat.messages.deliver, { messageId: child.messageId, stopped: true }));
-  const chatProbe = chat["task-state-probe"];
-  const aiProbe = ai["task-state-probe"];
+  await assert.rejects(member.mutation(createApi("chat").messages.deliver, { messageId: child.messageId, stopped: true }));
   await assert.rejects(member.mutation(chatProbe.cancelPrompt, {
     parentThreadId: parent.threadId, messageId: parent.messageId,
   }), /not a queued prompt of the parent's task/);
@@ -317,7 +346,7 @@ async function queuedChildStop(h) {
 
   const reservationParent = await start("Reservation parent");
   const { turnId: parentTurnId } = await begin(reservationParent);
-  const { recent, expired } = await owner.mutation(aiProbe.expireReservation, { parentTurnId, folder });
+  const { recent, expired } = await owner.mutation(aiProbe.expireReservation, { parentTurnId });
   assert.equal(recent.state, "starting");
   assert.equal(expired.state, "failed");
   assert.equal(expired.error, "Could not start the child.");
@@ -328,7 +357,7 @@ async function queuedChildStop(h) {
   });
   const attached = await owner.mutation(aiProbe.attachLate, {
     taskId: expired._id, threadId: reservationParent.threadId,
-    childThreadId: late.threadId, messageId: late.messageId, folder,
+    childThreadId: late.threadId, messageId: late.messageId,
   });
   assert.equal(attached.state, expired.state);
   assert.equal(attached.error, expired.error);
@@ -344,7 +373,7 @@ async function queuedChildStop(h) {
     parentThreadId: failureParent.threadId, childThreadId: failureChild.threadId, messageId: failureChild.messageId,
   });
   const failureChildId = await owner.mutation(aiProbe.seedQueued, {
-    parentTurnId: failureParentId, childThreadId: failureChild.threadId, messageId: failureChild.messageId, folder,
+    parentTurnId: failureParentId, childThreadId: failureChild.threadId, messageId: failureChild.messageId,
   });
   await owner.mutation(ai.turns.failQueued, { turnId: failureChildId, error: "e".repeat(3000) + "\nignored" });
   const [failedTurn] = await owner.query(ai.turns.list, { threadId: failureChild.threadId });
@@ -366,12 +395,13 @@ async function queuedChildStop(h) {
       parentThreadId: summaryParent.threadId, childThreadId: child.threadId, messageId: child.messageId,
     });
     const childId = await owner.mutation(aiProbe.seedQueued, {
-      parentTurnId: summaryParentId, childThreadId: child.threadId, messageId: child.messageId, folder,
+      parentTurnId: summaryParentId, childThreadId: child.threadId, messageId: child.messageId,
       branch: "summary-branch",
     });
     const promoted = await begin(child);
     assert.equal(promoted.turnId, childId);
-    await owner.mutation(ai.turns.write, { turnId: childId, text });
+    assert.equal(await publish(owner, { turnId: childId, text }), null);
+    assert.equal((await owner.query(ai.turns.output, { turnId: childId })).value, text);
     await owner.mutation(ai.turns.finish, { turnId: childId, state: "done", taskPaths, finishedAt: Date.now() });
     const [reply] = await owner.query(ai.turns.replies, { threadId: summaryParent.threadId });
     const link = reply.delegated.find(({ childThreadId }) => childThreadId === child.threadId);
@@ -392,7 +422,7 @@ async function queuedChildStop(h) {
       parentThreadId: finishing.threadId, childThreadId: child.threadId, messageId: child.messageId,
     });
     const turnId = await owner.mutation(aiProbe.seedQueued, {
-      parentTurnId: finishingId, childThreadId: child.threadId, messageId: child.messageId, folder,
+      parentTurnId: finishingId, childThreadId: child.threadId, messageId: child.messageId,
     });
     return { child, turnId };
   }

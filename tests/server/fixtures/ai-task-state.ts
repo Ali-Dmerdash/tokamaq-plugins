@@ -23,8 +23,8 @@ export const orphan = mutation({
 });
 
 export const seedQueued = mutation({
-  args: { parentTurnId: v.id("turns"), messageId: v.string(), childThreadId: v.string(), folder: v.string(), branch: v.optional(v.string()) },
-  async handler(ctx, { parentTurnId, messageId, childThreadId, folder, branch }) {
+  args: { parentTurnId: v.id("turns"), messageId: v.string(), childThreadId: v.string(), branch: v.optional(v.string()) },
+  async handler(ctx, { parentTurnId, messageId, childThreadId, branch }) {
     const parent = await ctx.db.get(parentTurnId);
     if (!parent || parent.state !== "running") throw new Error("Missing test parent");
     const { turnId: childTurnId } = await queueMessage(ctx, childThreadId, messageId, {
@@ -32,7 +32,7 @@ export const seedQueued = mutation({
     }, Date.now());
     await ctx.db.insert("tasks", {
       parentTurnId, parentThreadId: parent.threadId, childThreadId, childTurnId, owner: parent.sender.id,
-      workspace: branch ? "worktree" : "shared", folder, ...(branch && { branch }),
+      workspace: branch ? "worktree" : "shared", ...(branch && { branch }),
       access: parent.access, agent: parent.agent, depth: 1, state: "starting",
       createdAt: Date.now(),
     });
@@ -47,14 +47,14 @@ export const task = query({
 });
 
 export const expireReservation = mutation({
-  args: { parentTurnId: v.id("turns"), folder: v.string() },
-  async handler(ctx, { parentTurnId, folder }) {
+  args: { parentTurnId: v.id("turns") },
+  async handler(ctx, { parentTurnId }) {
     const parent = await ctx.db.get(parentTurnId);
     if (!parent || parent.state !== "running") throw new Error("Missing test parent");
     const now = Date.now();
     const reservation = {
       parentTurnId, parentThreadId: parent.threadId, owner: parent.sender.id,
-      workspace: "shared" as const, folder, access: parent.access, agent: parent.agent,
+      workspace: "shared" as const, access: parent.access, agent: parent.agent,
       depth: 1, state: "starting" as const,
     };
     const recent = await ctx.db.insert("tasks", { ...reservation, createdAt: now - 110_000 });
@@ -65,7 +65,7 @@ export const expireReservation = mutation({
 });
 
 export const attachLate = mutation({
-  args: { taskId: v.id("tasks"), threadId: v.id("threads"), childThreadId: v.string(), messageId: v.string(), folder: v.string() },
+  args: { taskId: v.id("tasks"), threadId: v.id("threads"), childThreadId: v.string(), messageId: v.string() },
   async handler(ctx, { threadId: _threadId, ...args }) {
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Missing test task");

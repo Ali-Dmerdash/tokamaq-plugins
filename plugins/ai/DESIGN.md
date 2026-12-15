@@ -19,11 +19,30 @@ any of their devices. Edits keep its place; a queued message cannot be empty.
 Only the sender can steer a running turn, from the window that runs it.
 If another member sends while a turn runs, their message joins the queue.
 
+The running reply stays in one place. On the producing device its text follows
+the Runner's committed draft, including while the workspace is slow. Other
+devices see only the text the workspace has accepted. If the Runner loses
+its connection for 45 seconds, it stops the action. Once Chat marks the turn
+interrupted, every window shows the accepted text, even if the local draft had
+gone further. A permission answer belongs to the window that started the turn.
+
 Anyone who can see the thread can stop its active turn, even without a folder.
 The first Stop records who asked; the Runner checks for it while the turn runs.
-Delegated tasks appear with the parent reply’s work. Each dense Row shows the
-child agent and state, and usage when reported. The whole row opens the child
-thread once it exists. An unfinished child stops when its parent turn ends.
+Delegated tasks appear with the parent reply’s work, never as a separate block
+at the top of the thread. While the parent runs they hang off its spine as a
+"Delegated · 3 runs of 2 tasks" group: one card per run with its status icon,
+the task's title (the prompt's first line), the child's agent and model
+("Codex 6.3 Astra"), the step it is on or why it ended, its time and usage,
+"Retry 2" for a task the parent ran again, its last two steps while it runs,
+and Open, which shows the child thread once it exists (also on Code's page).
+Once the parent ends, each task keeps one quiet half row with "1 retry" and
+its total time. An unfinished child stops when its parent turn ends.
+
+The child thread's first prompt is signed by the parent agent: chat keeps the
+person as its author but stores `delegatedBy`, draws "Gemini 4 Neon ·
+delegated" in its header, and ai puts that agent's mark where the person's
+avatar would be. The child agent's prompt starts with a note that the parent
+agent wrote the brief on the person's behalf.
 After all before hooks succeed, optional turn hook notes add context to the
 agent's prompt without changing the chat message.
 
@@ -32,6 +51,10 @@ The window cannot call these actions directly. The SDK does not identify the
 calling plugin, so another installed plugin acting for the member in that thread
 can call the actions when the turn has an enabled session. Installed plugins are
 trusted code the person chose to install.
+
+If MCP is enabled but cannot start a session, the agent can still run. The
+turn returns a notice for the composer without including raw transport errors.
+An absent or disabled MCP plugin needs no warning.
 
 After hooks still run if Stop reaches a running agent. The reply ends with
 “Stopped · by Ari”, also when the sender stops their own turn. Cancelling
@@ -84,12 +107,13 @@ permission questions also show the reason when the Runner cannot act.
 | Checking the agent catalog for this thread’s profile | `ui/agent-row.tsx` | `AI · checking agents` |
 | Slow start or a model list that could not load | `ui/agent-row.tsx` | `AI · agent slow to start`, `AI · models could not load` |
 | Agent picker open: one popover above the new thread's composer                                 | `ui/agent-picker.tsx`                                               | `AI · picker open`          |
-| Reply while the turn runs: work line with the step and clock, Stop, thread status              | `ui/reply-work.tsx`, `ui/turn-controls.tsx`, `ui/thread-status.tsx` | `AI · reply running`        |
-| Reply after the turn: reply header, "Worked · 5 actions", helper row, text, tasks, plan, usage | `ui/reply-header.tsx`, `ui/reply-work.tsx`, `ui/reply-cards.tsx`    | `AI · reply finished`       |
-| Parent reply with delegated tasks: one helper row per task, opening its child thread | `ui/reply-work.tsx` | `AI · delegated tasks` |
-| Thinking and the actions line opened                                                           | `ui/reply-work.tsx`                                                 | `AI · reply opened`         |
+| Reply while the turn runs: the spine from the agent's mark (earlier-steps fold, last three steps, helpers), the live head (icon, verb · detail, the turn's clock, chevron to every step), two lines of live thinking while it thinks, Stop, thread status | `ui/reply-work.tsx`, `ui/steps.tsx`, `ui/turn-controls.tsx`, `ui/thread-status.tsx` | `AI · reply running` (to redraw from `Flow · AI turns & delegation (proposal)`, artboard 1) |
+| Reply after the turn: reply header, one summary line "Thought 14s · 6 actions · 2 delegated" with the total time, half rows per delegated task, text, tasks, plan, usage (own + delegated) | `ui/reply-header.tsx`, `ui/reply-work.tsx`, `ui/delegated.tsx`, `ui/reply-cards.tsx` | `AI · reply finished` (artboard 4) |
+| Parent reply delegating: the Delegated group on the spine, one card per run, "Waiting · on Codex 6.3 Astra" in the live head | `ui/delegated.tsx`, `ui/reply-work.tsx` | `AI · delegated tasks` (artboard 2) |
+| Thinking and every step opened from the summary line; Tasks card with its segmented bar; "Needs you" in the live head | `ui/reply-work.tsx`, `ui/reply-cards.tsx` | `AI · reply opened` (artboard 3) |
+| A delegated child's first prompt, signed "Gemini 4 Neon · delegated" with the parent agent's mark | chat's `ui/message.tsx`, `ui/reply-header.tsx` (`DelegatedMark`) | proposal Notes, "04 · Child thread header" |
 | Reply with steers: each follow-up drawn where it arrived in the text, as the person's message  | `ui/turn-steers.tsx`, `lib/steers.ts`                               | `AI · reply steered`        |
-| Permission question on the composer (Ask first)                                                | `ui/permission-card.tsx`                                            | `AI · permission question`  |
+| Permission question on the composer (Ask first): the amber "Needs you" band, lock, "Neon wants to run" and the command, then Cancel 4, Decline 3, Always allow this session 2, Approve 1 | `ui/permission-card.tsx` | `AI · permission question` (artboard 3) |
 | Another member's turn runs: "Messages wait for Sam's turn" in the agent row, Stop in this window | `ui/agent-row.tsx`, `ui/turn-controls.tsx` | `AI · waiting for another member` |
 | Stop and send beside Stop, with a draft in the composer | `ui/turn-controls.tsx` | `AI · stop and send` |
 | A queued message with Edit and Cancel | `ui/queued-message.tsx` | `AI · queued message` |
@@ -103,6 +127,40 @@ Not drawn yet: the thread list after several turns (its status icons show on the
 pending steer, the expired question line, and "Force stop". The two-member
 artboards come from `tests/e2e/browser/code-sync.spec.ts` ("two members'
 turn states, for Paper"), with code and code-sync on.
+
+### The turn's work
+
+Drawn from the page "Flow · AI turns & delegation (proposal)" (Paper file
+"Tokamaq — Directions"). Every part of the work runs the thread column (760,
+`max-w-thread`), as the composer, chat's reply text and the Tasks card do.
+
+- **Spine** (running only): a 2 px `edge-soft` line in a 16 lane under the
+  reply header's mark, ending at the live head. Rows on it start 24 in: a fold
+  for earlier steps ("··· 3 earlier steps"), then the last three finished
+  steps (`turns:replies` sends them only for a running turn). Step rows are 24
+  tall: kind icon, a 64-wide past verb ("Read", "Ran"), what it touched in
+  mono, and its detail or time. With delegated tasks the turn's own work folds
+  into "Thought 9s · 6 actions" instead.
+- **Live head**: 32 tall on the spine. Its order: a question ("Needs you · to
+  run" with the command, amber lock), Stop asked ("Stopping"), the running
+  step ("Running · pnpm build", detail in mono), children still working
+  ("Waiting · on Codex 6.3 Astra"), then "Thinking · <the agent's latest bold
+  headline>", "Writing" or "Working". The turn's clock and a chevron that
+  opens every step follow.
+- **Live thinking**: while the agent's latest output is thinking, the last
+  ~320 characters of it (cut at a word, after its latest headline) show as two
+  lines under the head, the newest words fainter and the oldest dissolving at
+  the top. The server keeps `thinkingMs` (thinking stretches between reports,
+  at most 5 s each, ended by text or a step) and `lastOutput`.
+- **Summary line** (ended): "Thought 14s · 6 actions · 2 delegated" in
+  `text-label`, the first part in `ink-2`, the total time on the right; it
+  opens to the whole thinking and every step, read only while open.
+- **Motion**: rows and cards ease in from 4 px below (`starting:`), the live
+  thinking grows and fades, collapsibles grow to their measured height
+  (`MotionPanel`). All of it is `motion-safe`; with reduced motion everything
+  simply appears.
+- **Usage**: the agent's own, then "+ 112k in · 5.0k out delegated" when its
+  children reported usage.
 
 ### The agent picker
 
@@ -227,6 +285,7 @@ All actions are in `plugins/ai/src/client/api.ts`.
 | `chat.find("header")`     | layer, agent replies                 | Agent mark and the model ("work" for the test agent), no time                                                                            | `ui/reply-header.tsx`                     | `AI · reply running`, `reply finished`, `reply opened`, `permission question` |
 | `chat.find("body")`       | before, agent replies                | Thinking (quiet, folded), the actions line (folded, 32 px on the hover tone, at least 360 wide), one row per helper agent                | `ui/reply-work.tsx`                       | `AI · reply running`, `reply finished`; opened in `AI · reply opened`         |
 | `chat.find("body")`       | after, agent replies                 | Tasks card, plan card, usage line (left out when the agent counted 0 in and 0 out)                                                       | `ui/reply-cards.tsx`                      | `AI · reply running` (tasks), `reply finished`, `reply opened`                |
+| `chat.find("body")`       | layer, running agent reply            | Live Markdown in the same position as the final Chat message; steered replies share this source. | `ui/reply-text.tsx` | `AI · reply running` |
 | `chat.find("body")`       | layer, agent replies with steers     | The text cut where each steer arrived; between the parts "↳ Steer" (quiet label), then the person's author line and text                 | `ui/turn-steers.tsx`                      | `AI · reply steered`                                                          |
 | `chat.find("status")`     | prepend                              | Status icon: running, needs you (amber lock), done, failed                                                                               | `ui/thread-status.tsx`                    | `AI · reply running`, `reply finished`, `reply opened`, `permission question` |
 | `chat.find("detail")`     | append, while running or waiting     | Agent mark, model in mono, folder                                                                                                        | `ui/thread-status.tsx`                    | `AI · reply running`, `AI · permission question`                              |

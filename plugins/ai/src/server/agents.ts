@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { action, fail, TIMED_OUT, v, within, type CallerActionContext } from "@tokamaq/sdk";
+import { runner, fail, TIMED_OUT, v, within, type CallerActionContext } from "@tokamaq/sdk";
 import { localProviders } from "@tokamaq/sdk/agent-turn";
 import { agent, type Agent, type Info, type LaunchSettings } from "../contracts";
 import { DISCOVERY_MS } from "./agent-start";
@@ -42,8 +42,7 @@ const UNKNOWN: Info = {
  * computer. The row calls this whenever it looks, so an install or sign-in
  * made meanwhile shows up. `ai` knows agents only through the contract.
  */
-export const list = action({
-  on: "caller",
+export const list = runner.action({
   args: { windowId: v.string(), threadId: v.optional(v.id("threads")), draft: v.optional(v.boolean()), agentId: v.optional(v.string()), preferRemembered: v.optional(v.boolean()) },
   handler: async (ctx, { agentId, preferRemembered }) => {
     const { providers, incompatible } = await localProviders(agent, ctx);
@@ -74,8 +73,7 @@ export const list = action({
   },
 });
 
-export const setClient = action({
-  on: "caller",
+export const setClient = runner.action({
   args: { windowId: v.string(), agentId: v.string(), client: v.union(v.literal("own"), v.literal("managed")) },
   handler: async (ctx, { agentId, client }) => {
     const provider = await agent.get(agentId, ctx);
@@ -84,8 +82,7 @@ export const setClient = action({
   },
 });
 
-export const signInManaged = action({
-  on: "caller",
+export const signInManaged = runner.action({
   args: { windowId: v.string(), agentId: v.string() },
   handler: async (ctx, { agentId }) => {
     const provider = await agent.get(agentId, ctx);
@@ -94,8 +91,7 @@ export const signInManaged = action({
   },
 });
 
-export const managedSignInStatus = action({
-  on: "caller",
+export const managedSignInStatus = runner.action({
   args: { windowId: v.string(), agentId: v.string() },
   handler: async (ctx, { agentId }) => {
     const provider = await agent.get(agentId, ctx);
@@ -104,8 +100,7 @@ export const managedSignInStatus = action({
   },
 });
 
-export const finishManagedSignIn = action({
-  on: "caller",
+export const finishManagedSignIn = runner.action({
   args: { windowId: v.string(), agentId: v.string(), input: v.string() },
   handler: async (ctx, { agentId, input }) => {
     const provider = await agent.get(agentId, ctx);
@@ -115,8 +110,7 @@ export const finishManagedSignIn = action({
   },
 });
 
-export const signOutManaged = action({
-  on: "caller",
+export const signOutManaged = runner.action({
   args: { windowId: v.string(), agentId: v.string() },
   handler: async (ctx, { agentId }) => {
     const provider = await agent.get(agentId, ctx);

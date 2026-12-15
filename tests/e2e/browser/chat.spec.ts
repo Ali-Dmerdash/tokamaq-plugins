@@ -1,4 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { asDesktop } from "./desktop";
 import { out, screen, shot } from "./screen-capture";
 
 // Chat on its own: pure threads, no agent. The real server runs the chat build;
@@ -91,9 +94,12 @@ test("a thread is renamed by double-clicking its title and deleted from its menu
   await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
 });
 
-test("a chosen folder is stored with the thread and offered again", async ({ page }) => {
+test("the Runner remembers a chosen folder and offers it again", async ({ context }) => {
+  const desk = await asDesktop(context);
+  const page = await context.newPage();
   await openChat(page);
-  const folder = `/tmp/tokamaq-e2e-${crypto.randomUUID().slice(0, 8)}/invoices-app`;
+  const folder = join(desk.home, "invoices-app");
+  await mkdir(folder);
   await page.getByRole("button", { name: "Choose a folder…" }).click();
   const path = page.getByRole("textbox", { name: "Folder path" });
   await path.fill("relative/path");

@@ -1,8 +1,7 @@
-import { v, type CallerActionContext, type JsonObject, type JsonValue } from "@tokamaq/sdk";
+import { runner, v, type CallerActionContext, type JsonObject, type JsonValue } from "@tokamaq/sdk";
 import { mcpSource, type McpSource } from "../contracts";
 import { internal } from "./_generated/internal";
 import { excludedFunction } from "./excluded-functions";
-import { action } from "./functions";
 import { safeReply, toolName } from "./upstream";
 import { schemaHash } from "./tool-definition";
 import type { McpTool } from "./protocol";
@@ -57,8 +56,7 @@ export function sourceName(rule: string) {
   return plugin && name ? toolName(plugin, name) : undefined;
 }
 
-export const list = action({
-  on: "caller",
+export const list = runner.action({
   async handler(ctx) {
     const rules = await sourceRules(ctx);
     const tools = await sourceCatalog(await providers(ctx));
@@ -68,8 +66,7 @@ export const list = action({
   },
 });
 
-export const set = action({
-  on: "caller",
+export const set = runner.action({
   args: { name: v.string(), enabled: v.boolean() },
   async handler(ctx, { name, enabled }) {
     const found = (await sourceCatalog(await providers(ctx))).find((row) => row.name === name);

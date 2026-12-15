@@ -59,7 +59,6 @@ test("a failed open keeps a closed row when revocation also fails", async () => 
     {
       threadId,
       turnId: "ai/turns:fixture",
-      folder: "/fixture",
       agentId: "codex",
       ticket: "1".repeat(64),
     },
@@ -68,6 +67,7 @@ test("a failed open keeps a closed row when revocation also fails", async () => 
     call,
   );
   expect(result).toEqual({ notice: "MCP unavailable: could not create a session for this turn." });
+  expect(reservation).not.toHaveProperty("folder");
   expect(closed).toBe(true);
   expect(dropped).toBe(false);
 });

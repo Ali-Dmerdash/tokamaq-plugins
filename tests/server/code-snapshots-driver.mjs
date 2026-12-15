@@ -34,12 +34,13 @@ const limits = { TOKAMAQ_SYNC_MAX_FILE_BYTES: String(maxNewFileBytes) };
 
 try {
   await installThirdPartyHook();
-  const address = await h.serve("snapshots");
-  let desk = await h.connect(address, { local: true, runnerName: "snapshot-window", env: limits });
+  const address = await h.serve("snapshots", { shared: true });
+  const token = await h.ownerDevice(address, "Snapshots computer");
+  let desk = await h.connect(address, { local: true, attach: true, token, runnerName: "snapshot-window", env: limits });
   await preservesWorktree(desk, code);
   await snapshotFailures(desk, code);
   await changedWorktree(desk);
-  desk = await prunesWhenReopened(address, desk, code);
+  desk = await prunesWhenReopened(address, token, desk, code);
   await withoutDataFolder();
   await thirdPartyNotice(desk);
   await snapshotReviewCases({
@@ -171,7 +172,7 @@ async function project(name) {
 }
 
 async function start(desk, folder, text = "Make an edit") {
-  const sent = await desk.mutation(chat.threads.start, { text, folder: { kind: "chosen", path: folder } });
+  const sent = await desk.action(chat.folders.startLocal, { text, path: folder });
   const { threadId } = sent;
   const post = (text = "Next") => desk.mutation(chat.messages.post, { threadId, text });
   const reply = async (turnId) => (await desk.query(ai.turns.list, { threadId })).find((row) => row._id === turnId);
@@ -386,22 +387,21 @@ async function withoutAi(code) {
   const only = join(h.scratch, "without-ai");
   await cp(join(h.plugins, "chat"), join(only, "chat"), { recursive: true });
   await cp(join(codeSource, "dist"), join(only, "code"), { recursive: true });
-  const address = await h.serve("standalone", { pluginsDir: only });
-  const desk = await h.connect(address, { local: true, pluginsDir: only });
+  const { client: desk } = await h.privateRunner("standalone", { plugins: only });
   const { folder, git } = await project("without-ai");
-  const { threadId } = await desk.mutation(chat.threads.start, {
-    text: "Plain chat",
-    folder: { kind: "chosen", path: folder },
-  });
+  console.log("code snapshots: starting standalone Chat and Code without AI");
+  const { threadId } = await desk.action(chat.folders.startLocal, { text: "Plain chat", path: folder });
+  console.log("code snapshots: reading standalone Git notices");
   assert.equal(await desk.action(code.notices.forTurn, { threadId, turnId: "older" }), null);
   const fromEarlier = `${threadRef(threadId)}/turns/older/after`;
   git("update-ref", fromEarlier, "HEAD");
   assert.deepEqual(refs(git), [fromEarlier]);
+  console.log("code snapshots: deleting standalone thread");
   await desk.action(chat.threads.removeLocal, { threadId });
   assert.deepEqual(refs(git), [], "code cleans up older snapshots even while ai is uninstalled");
 }
 
-async function prunesWhenReopened(address, desk, code) {
+async function prunesWhenReopened(address, token, desk, code) {
   const { folder, git } = await project("prune-on-open");
   const deleted = await start(desk, folder);
   const kept = await start(desk, folder, "Keep these snapshots");
@@ -414,7 +414,7 @@ async function prunesWhenReopened(address, desk, code) {
   assert.equal(refs(git, threadRef(deleted.threadId)).length, 2);
 
   await h.quit(desk);
-  const reopened = await h.connect(address, { local: true, runnerName: "snapshot-window", env: limits });
+  const reopened = await h.connect(address, { local: true, attach: true, token, runnerName: "snapshot-window", env: limits });
   await reopened.action(code.hooks.prune, {});
   assert.deepEqual(refs(git), refs(git, threadRef(kept.threadId)));
   assert.equal(refs(git).length, 2);
@@ -432,9 +432,7 @@ async function withoutDataFolder() {
   }
   // Use the actual Runner against that installed build. A manifest for each
   // changed local bundle must also be served by the workspace it connects to.
-  const desk = await h.connect(await h.serve("without-data-folder", { pluginsDir: plugins }), {
-    local: true, pluginsDir: plugins,
-  });
+  const { client: desk } = await h.privateRunner("without-data-folder", { plugins });
   const { folder, git } = await project("without-data-folder");
   const thread = await start(desk, folder);
   const done = await thread.save(thread.messageId);

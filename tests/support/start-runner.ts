@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { descendants, processTable } from "./processes.mjs";
-import { runnerLauncher } from "../../node_modules/@tokamaq/runtime/js/runner";
+import { runnerDatabase, runnerLauncher } from "../../node_modules/@tokamaq/runtime/js/runner";
 
 type RemoteTarget = { origin: string; key: string };
 
@@ -164,8 +164,12 @@ export async function startRunner({
       }),
     ]);
     const endpoint = { ws, http: new URL(ws).origin.replace(/^ws:/, "http:"), token };
+    // Keep both IPC routes bound to this exact disposable Runner.
+    const launch = Object.assign(runnerLauncher(async () => endpoint, onClosedFrame), {
+      openDatabase: runnerDatabase(async () => endpoint),
+    });
     return {
-      pid: root, endpoint, launch: runnerLauncher(async () => endpoint, onClosedFrame), exited, stop,
+      pid: root, endpoint, launch, exited, stop,
       setRemote, waitRemote, kill: () => { collectGroups(); child.kill("SIGKILL"); return exited; },
     };
   } catch (error) {

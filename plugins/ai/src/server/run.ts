@@ -4,7 +4,7 @@ import {
   createApi,
   fail,
   isFailure,
-  action,
+  runner,
   point,
   v,
   type ArgsOf,
@@ -14,6 +14,7 @@ import {
   type CallerActionContext,
 } from "@tokamaq/sdk";
 import { mcpRedactor } from "./mcp-redact";
+import { api as chat } from "plugin:chat/server";
 import { hasLocalChannel } from "@tokamaq/sdk/agent-turn";
 import { agent, type LaunchSettings, type McpSession, type Run, type Usage } from "../contracts";
 import { errorText, hookRunnerUpdate, setupReason } from "../shared/turn-shared";
@@ -36,7 +37,6 @@ import {
   jsonBytes,
   PLAN_BYTES,
   TEXT_BYTES,
-  WRITE_BYTES,
 } from "./limits";
 import { asking, pendingQuestion, sessionKey, settle } from "./questions";
 import { access, answer as answerValue, type stepReport } from "./schema";
@@ -48,16 +48,20 @@ import { windowKey, workingOn } from "./working";
 import { RELOADED, STOP_POLL_MS } from "../shared/turn-timing";
 
 const mcpApi = createApi<{
+  settings: {
+    state: FunctionReference<"query", Record<string, never>, { enabled: boolean }>;
+  };
   hub: {
     activate: FunctionReference<"action", { id: string }, boolean>;
-    hold: FunctionReference<"action", { id: string }, null>;
+    hold: FunctionReference<"action", { id: string; folder: string }, null>;
     ready: FunctionReference<"action", { id: string }, string[] | null>;
   };
   lifecycle: {
-  openTurn: FunctionReference<"action", { threadId: string; turnId: string; folder: string; ticket: string; agentId: string },
-    { id?: string; session?: McpSession; notice?: string }>;
-  closeTurn: FunctionReference<"action", { id: string }, null>;
-} }>("mcp");
+    openTurn: FunctionReference<"action", { threadId: string; turnId: string; ticket: string; agentId: string },
+      { id?: string; session?: McpSession; notice?: string }>;
+    closeTurn: FunctionReference<"action", { id: string }, null>;
+  };
+}>("mcp");
 
 const STARTUP_MS = 60_000;
 const slowStart = (agent: string) => `${agent} is slow to start. Try again.`;
@@ -67,8 +71,8 @@ const turnArgs = {
   threadId: v.id("threads"),
   messageId: v.string(),
   replyToken: v.optional(v.string()),
-  /** The thread's folder on this computer, from chat's `onSent`. */
-  folder: v.string(),
+  /** Accepted for older windows only. Only a Runner binding selects the working directory. */
+  folder: v.optional(v.string()),
   agentId: v.string(),
   /** The model picked in the agent row; the agent's first model when absent or gone. */
   model: v.optional(v.string()),
@@ -91,8 +95,7 @@ const turnInput = v.object(turnArgs);
  * window calls this after each Send with the thread's choices; it returns
  * when the turn has ended.
  */
-export const turn = action({
-  on: "caller",
+export const turn = runner.action({
   args: turnArgs,
   handler: async (ctx, args) => {
     const launchId = randomBytes(32).toString("hex");
@@ -108,7 +111,7 @@ export const turn = action({
 });
 
 async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, launchId: string) {
-  const { windowId, threadId, messageId, replyToken, folder, agentId, access, ...picked } = args;
+  const { windowId, threadId, messageId, replyToken, folder: _legacyFolder, agentId, access, ...picked } = args;
   const owner = windowKey(ctx.auth, windowId);
   // The labels `turns:begin` records are checked here, against what the provider offers.
   const queued = await ctx.runQuery(api.turns.queuedForMessage, { messageId });
@@ -116,6 +119,12 @@ async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, 
   const wanted = queued ?? { ...picked, access };
   const provider = await agent.get(selectedAgent, ctx);
   if (!provider) return fail("NoAgent", { agentId: selectedAgent });
+  const folder = await ctx.runAction(chat.resolveFolder, {
+    threadId: threadId as string as ArgsOf<typeof chat.resolveFolder>["threadId"],
+  });
+  if (isFailure(folder)) return folder;
+  if (typeof folder !== "string" || !folder)
+    return fail("AgentStartFailed", { message: "This thread's folder is unavailable on this device." });
   const { settings: launchSettings, error: launchError } = await resolveLaunch(ctx, threadId, {
     agentId: provider.id,
     launchId,
@@ -133,7 +142,7 @@ async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, 
   const begun = await ctx.runMutation(api.turns.begin, {
     threadId,
     messageId,
-    folder,
+    published: true,
     skipHistoryFit: !hasLocalChannel(provider),
     agent: { id: provider.id, name: provider.name },
     ...settings,
@@ -147,7 +156,13 @@ async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, 
   }
   const { turnId, prompt, history } = begun;
   const sessionHome = launchSettings?.identity;
-  const sessionId = begun.sessionHome === sessionHome ? begun.sessionId : undefined;
+  const sessionId = begun.resumeFrom
+    ? (await ctx.runQuery(internal.output.session, {
+        threadId,
+        turnId: begun.resumeFrom,
+        ...(sessionHome && { sessionHome }),
+      }).catch(() => null)) ?? undefined
+    : begun.sessionHome === sessionHome ? begun.sessionId : undefined;
   const hooks = hooksFor(ctx, { threadId, turnId, folder });
   const writer = turnWriter(ctx, turnId);
   // The session this turn carries on (`turns:begin`: the thread's last turn was this agent's, on this
@@ -265,20 +280,28 @@ async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, 
       ending = { state: "failed", error: beforeError ?? slowStart(provider.name) };
     } else {
       try {
-        // A write the server refused twice: stop the agent's programs now, as Force stop does.
+        // A failed local commit cannot be recovered by waiting for the network.
         void writer.broke.then(() => control.forceStop()).catch(() => {});
         const ticket = randomBytes(32).toString("hex");
         const ticketHash = createHash("sha256").update(ticket).digest("hex");
-        const turnMcp = await ctx.runMutation(internal.mcpTicket.issue, { turnId, ticketHash }).then(() =>
-          ctx.runAction(mcpApi.lifecycle.openTurn, { threadId, turnId, folder, ticket, agentId: provider.id })
-        ).catch(() => ({ id: undefined, session: undefined, notice: undefined })).finally(() => ctx.runMutation(internal.mcpTicket.clear, { turnId }).catch(() => {}));
-        mcpSessionId = turnMcp.id;
-        mcp = turnMcp.session;
-        mcpNotice = turnMcp.notice;
+        try {
+          await ctx.runMutation(internal.mcpTicket.issue, { turnId, ticketHash });
+          const opened = await ctx.runAction(mcpApi.lifecycle.openTurn, { threadId, turnId, ticket, agentId: provider.id });
+          mcpSessionId = opened.id;
+          mcp = opened.session;
+          mcpNotice = opened.notice;
+        } catch {
+          // MCP is optional. Only warn when the member has enabled it; a
+          // transport failure may contain private turn arguments or credentials.
+          const settings = await ctx.runQuery(mcpApi.settings.state, {}).catch(() => null);
+          if (settings?.enabled) mcpNotice = "MCP unavailable: could not create a session for this turn.";
+        } finally {
+          await ctx.runMutation(internal.mcpTicket.clear, { turnId }).catch(() => {});
+        }
         if (mcpSessionId && !control.stopping && lost === undefined) {
           const id = mcpSessionId;
           let settled = false;
-          hub = ctx.runAction(mcpApi.hub.hold, { id }).catch(() => undefined).finally(() => { settled = true; });
+          hub = ctx.runAction(mcpApi.hub.hold, { id, folder }).catch(() => undefined).finally(() => { settled = true; });
           const readiness = async () => {
             const deadline = Date.now() + 2_000;
             do {
@@ -328,7 +351,7 @@ async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, 
         };
       }
     }
-    const redact = mcpRedactor(mcp, launchSecrets(launchSettings));
+    const redact = mcpRedactor(mcp, [...launchSecrets(launchSettings), folder]);
     await closeMcp();
     if (ending.sessionId !== undefined && redact(ending.sessionId) !== ending.sessionId)
       ending = { ...ending, sessionId: undefined };
@@ -339,11 +362,18 @@ async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, 
     control.finish();
     finishing.set(turnId, owner);
     await writer.settled();
-    const broken = writer.close();
-    // The turn did not reach the thread whole; the agent's session id is kept when it gave one.
+    let broken = writer.close();
+    // Let publication survive a brief outage, but never seal a partial reply as successful.
+    if (broken === undefined && lost === undefined && ending.state !== "stopped") {
+      try {
+        await ctx.flushPublications();
+      } catch (cause) {
+        broken = cause;
+      }
+    }
     if (broken !== undefined && lost === undefined)
       ending = { ...ending, state: "failed", error: `Could not save the reply: ${errorText(broken)}` };
-    if (ending.error !== undefined && !launchError)
+    if (ending.error !== undefined)
       ending.error = redact(ending.error);
     // Force stop only closes the agent's program scope. Run after hooks before releasing the queue.
     const notice =
@@ -359,16 +389,27 @@ async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, 
         .then((yes) => yes ? ctx.runAction(code.changes.taskPaths, { turnId }) : null)
         .catch(() => null);
       const taskPaths = Array.isArray(paths)
-        ? paths.map((path) => redact(path))
+        ? paths.filter((path) => !/^(?:[A-Za-z]:|[\\/])/.test(path)).map((path) => redact(path))
         : undefined;
+      const { sessionId: completedSession, ...outcome } = ending;
+      if (completedSession && !broken && !lost) {
+        // Session resumption is an optimization. If it cannot be saved, the
+        // next turn starts with the accepted conversation as context.
+        await ctx.runMutation(internal.output.rememberSession, {
+          threadId,
+          turnId,
+          sessionId: completedSession,
+          ...(sessionHome && { sessionHome }),
+        }).catch(() => {});
+      }
       state = await ctx.runMutation(api.turns.finish, {
         turnId,
-        ...ending,
+        ...outcome,
         ...(taskPaths && { taskPaths }),
-        ...(ending.sessionId !== undefined && sessionHome && { sessionHome }),
         finishedAt: Date.now(),
         ...(acknowledgedSteer === undefined ? {} : { acknowledgedSteer }),
       });
+      await ctx.runMutation(internal.output.discard, { turnId }).catch(() => {});
     } catch {
       // The server cannot be reached or already ended the turn; the interrupt rule frees the thread.
       // `ended` says why in the person's words when this computer had to stop the agent.
@@ -539,8 +580,7 @@ function redactLaunchError(message: string, settings?: PrivateLaunchSettings): s
 }
 
 /** Steers on the sender's window, and records the text only once the agent can receive it. */
-export const steer = action({
-  on: "caller",
+export const steer = runner.action({
   args: { windowId: v.string(), turnId: v.id("turns"), text: v.string() },
   handler: async (ctx, { windowId, turnId, text }) => {
     const control = controlFor(turnId, windowKey(ctx.auth, windowId));
@@ -557,8 +597,7 @@ export const steer = action({
 const finishing = new Map<string, string>();
 
 /** Marks Stop on the server before asking the provider to end, so its final reply is stopped. */
-export const stop = action({
-  on: "caller",
+export const stop = runner.action({
   args: { windowId: v.string(), turnId: v.id("turns") },
   handler: async (ctx, { windowId, turnId }) => {
     const control = controlFor(turnId, windowKey(ctx.auth, windowId));
@@ -574,8 +613,7 @@ export const stop = action({
 });
 
 /** Kills the run's program groups after the deadline recorded on its server row. */
-export const forceStop = action({
-  on: "caller",
+export const forceStop = runner.action({
   args: { windowId: v.string(), turnId: v.id("turns") },
   handler: async (ctx, { windowId, turnId }) => {
     const control = controlFor(turnId, windowKey(ctx.auth, windowId));
@@ -593,8 +631,7 @@ export const forceStop = action({
  * sender on its device, with the token only its Runner holds); only
  * then does the answer reach the agent.
  */
-export const answer = action({
-  on: "caller",
+export const answer = runner.action({
   args: { windowId: v.string(), turnId: v.id("turns"), questionId: v.string(), answer: answerValue },
   handler: async (ctx, { windowId, turnId, questionId, answer }) => {
     const pending = pendingQuestion(windowKey(ctx.auth, windowId), turnId, questionId);
@@ -610,8 +647,7 @@ export const answer = action({
  * Whether this window still owns the question, so the card can say at
  * once that a question from before the app quit has expired.
  */
-export const pending = action({
-  on: "caller",
+export const pending = runner.action({
   args: { windowId: v.string(), turnId: v.id("turns"), questionId: v.string() },
   handler: async (ctx, { windowId, turnId, questionId }) =>
     pendingQuestion(windowKey(ctx.auth, windowId), turnId, questionId) !== undefined,
@@ -619,7 +655,11 @@ export const pending = action({
 
 /** A step as the Runner keeps it: the agent's latest report and when this computer saw it begin and end. */
 type StepReport = Infer<typeof stepReport>;
-type WriteArgs = ArgsOf<typeof api.turns.write>;
+type WriteArgs = ArgsOf<typeof internal.output.save>;
+const REPORT_BYTES = 320 * 1024;
+// A busy writer may publish both text and progress. Keep one such writer
+// within 1,024 queued entries for the 45-second disconnect grace period.
+const REPORT_INTERVAL_MS = 100;
 /** The report methods of a `Run`: what the agent calls while it works. */
 type Reports = Pick<Run, "text" | "thinking" | "tool" | "tasks" | "plan" | "helper" | "usage">;
 
@@ -627,11 +667,10 @@ type Reports = Pick<Run, "text" | "thinking" | "tool" | "tasks" | "plan" | "help
 type Latest = { tasks?: WriteArgs["tasks"]; plan?: string; usage?: Usage };
 
 /**
- * What the server has not been sent yet, and how it goes out: each write
- * takes what fits under `WRITE_BYTES`, text and thinking first (cut to fit
- * when they must), and leaves the rest for the next one.
+ * Coalesce synchronous provider reports until the next local commit. The
+ * engine, not this buffer, owns delivery, persistence and retries.
  */
-class Unsent {
+class PendingReports {
   /** Text and thinking appended since they were last sent. */
   text = "";
   thinking = "";
@@ -666,7 +705,7 @@ class Unsent {
 
   next(turnId: Id<"turns">): WriteArgs {
     const out: WriteArgs = { turnId };
-    let room = WRITE_BYTES - jsonBytes(out);
+    let room = REPORT_BYTES - jsonBytes(out);
     const empty = () => Object.keys(out).length === 1;
     if (this.text) {
       out.text = fit(this.text, room - 16);
@@ -700,19 +739,16 @@ class Unsent {
 }
 
 /**
- * Collects what the agent reports and stores it on the server. At most one
- * write is in flight; each carries what changed since the last (text and
- * thinking as appended deltas, the latest tasks, plan and usage, the changed
- * steps; see `Unsent`). Texts
- * are cut at their limits here as on the server. Steps are timed here, on
- * the computer that runs the turn. A write refused twice breaks the writer:
- * `broke` resolves, and every later report throws back to the agent.
+ * Serialize local commits and timestamp steps on the producing machine.
+ * The server can be unreachable while this loop continues to render text.
  */
 function turnWriter(ctx: CallerActionContext, turnId: Id<"turns">) {
-  const unsent = new Unsent();
+  const unsent = new PendingReports();
   let flight: Promise<void> | undefined;
   let broken: unknown;
   let closed = false;
+  let draining = false;
+  let wake: (() => void) | undefined;
   let onBroken: () => void = () => {};
   const broke = new Promise<undefined>((resolve) => (onBroken = () => resolve(undefined)));
 
@@ -720,16 +756,19 @@ function turnWriter(ctx: CallerActionContext, turnId: Id<"turns">) {
     flight ??= (async () => {
       while (unsent.any() && broken === undefined) {
         const args = unsent.next(turnId);
-        // One retry covers a dropped connection; a second refusal means the server will not take it.
         await ctx
-          .runMutation(api.turns.write, args)
-          .catch(() => ctx.runMutation(api.turns.write, args))
+          .runMutation(internal.output.save, args)
           .catch((cause: unknown) => {
             broken = cause;
             onBroken();
           });
-        // Let buffered agent reports arrive before taking the next write, without delaying the first.
-        if (broken === undefined) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        // The first text is immediate. Combine follow-up tokens into one
+        // transaction and wake immediately when the provider finishes.
+        if (broken === undefined && !draining) await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, REPORT_INTERVAL_MS);
+          wake = () => { clearTimeout(timer); resolve(); };
+        });
+        wake = undefined;
       }
       flight = undefined;
     })();
@@ -785,9 +824,11 @@ function turnWriter(ctx: CallerActionContext, turnId: Id<"turns">) {
 
   return {
     reports,
-    /** Resolves (to undefined) when a write was refused twice. */
+    /** A local write failed. The transport handles transient delivery errors. */
     broke,
     async settled() {
+      draining = true;
+      wake?.();
       while (flight) await flight;
     },
     /** Ends the writer: later reports throw. Returns why writing broke, if it did. */

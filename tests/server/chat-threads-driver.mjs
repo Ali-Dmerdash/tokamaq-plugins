@@ -61,46 +61,49 @@ const ownerToken = "chat-acceptance-owner-token-for-test";
 const servers = [];
 const randomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
 try {
-  build(join(workspace, "plugins/chat"));
   // The probe builds beside chat's source, where the build looks for `plugin:chat/server`.
   const sources = join(scratch, "sources");
   const modules = testModules;
   await copySource(join(workspace, "plugins/chat"), join(sources, "chat"), modules);
+  const chatSource = join(sources, "chat");
+  build(chatSource);
   const probeSource = join(sources, "reply-probe");
   await copySource(new URL("./fixtures/chat-reply-probe/", import.meta.url).pathname, probeSource, modules);
   build(probeSource);
   // Serve copies so a concurrent rebuild of the checkout cannot change the plugins under test.
   const plugins = join(scratch, "plugins");
-  await cp(join(workspace, "plugins/chat/dist"), join(plugins, "chat"), { recursive: true });
+  await cp(join(chatSource, "dist"), join(plugins, "chat"), { recursive: true });
   await cp(join(probeSource, "dist"), join(plugins, "reply-probe"), { recursive: true });
   const home = join(scratch, "home");
   await mkdir(home);
-  const { launch, stop } = await startRunner({
+  const runner = await startRunner({
     binary: process.env.TOKAMAQ_TEST_RUNNER_BIN,
     plugins,
     directory: join(home, "app-data"),
-    env: { HOME: home },
+    env: { HOME: home, TOKAMAQ_APP_DATA_DIR: join(home, "app-data") },
   });
+  const { launch, stop, endpoint } = runner;
   cleanup.push(stop);
-  const { api } = await import(join(workspace, "plugins/chat/src/server/_generated/api.ts"));
+  const { api } = await import(join(chatSource, "src/server/_generated/api.ts"));
   const probe = createApi("reply-probe");
 
   // ---- The local server: the person is the owner; two windows, one with a local part.
-  const address = await serve(plugins, "local", false);
-  const a = (await connect(address, undefined, launch)).client;
-  const b = (await connect(address)).client;
+  const a = (await connect(endpoint.ws, endpoint.token, launch)).client;
+  const b = (await connect(endpoint.ws, endpoint.token)).client;
+  const localFolders = () => a.query(api["folder-data"].list, {});
+  const chosen = async () => (await localFolders()).filter((row) => row.kind === "chosen").map((row) => row.path).sort();
 
   // Nothing exists before the first Send, and a Send with no text makes nothing.
   const threads = watch(b, api.threads.list, {});
   assert.deepEqual(await threads.until("empty list", () => true), []);
-  assert.deepEqual(await a.query(api.threads.recentFolders, {}), []);
+  assert.deepEqual(await chosen(), []);
   await assert.rejects(
     a.mutation(api.threads.start, { text: "   ", folder: { kind: "own" } }),
     /must not be empty/,
   );
   await assert.rejects(
     a.mutation(api.threads.start, { text: "Hi", folder: { kind: "chosen", path: "relative/path" } }),
-    /full path/,
+    /folder|unexpected|invalid|argument/i,
   );
   assert.deepEqual(await a.query(api.threads.list, {}), []);
 
@@ -115,21 +118,23 @@ try {
   });
 
   // The first Send makes the thread with its folder and first message; the other window sees both.
-  const started = await a.mutation(api.threads.start, {
+  const started = await a.action(api.folders.startLocal, {
     text: "Add a CSV export\nwith filters",
-    folder: { kind: "chosen", path: project },
+    path: project,
   });
   const [row] = await threads.until("thread in second window", (list) => list.length === 1);
   assert.equal(row._id, started.threadId);
   assert.equal(row.title, "Add a CSV export");
-  assert.deepEqual(row.folder, { kind: "chosen", path: project });
+  assert.equal(row.localFolder, "chosen");
+  assert.equal(JSON.stringify(row).includes(project), false);
+  await assert.rejects(b.query(api["folder-data"].list, {}), /Runner unavailable/);
   assert.equal(row.createdBy, "local");
   assert.equal(await a.action(api.folders.resolve, { threadId: started.threadId }), project);
   const messages = watch(b, api.messages.list, { threadId: started.threadId });
   const [opening] = await messages.until("first message", (list) => list.length === 1);
   assert.equal(opening._id, started.messageId);
   assert.equal(opening.parts[0].text, "Add a CSV export\nwith filters");
-  assert.deepEqual(opening.author, { id: "local", name: "Sam" });
+  assert.deepEqual(opening.author, { id: "local", name: "You" });
 
   // A later Send is stored and reaches the other window live, in order.
   const second = await a.mutation(api.messages.post, {
@@ -142,7 +147,7 @@ try {
     both.map((message) => message.parts[0].text),
     ["Add a CSV export\nwith filters", "Keep the totals exact."],
   );
-  assert.deepEqual(await a.query(api.threads.recentFolders, {}), [project]);
+  assert.deepEqual(await chosen(), [project]);
 
   // Another plugin writes a reply with its own token; nobody else can write into it,
   // the token never reaches a window, and no window can call the reply functions.
@@ -188,23 +193,17 @@ try {
   assert.ok(own.includes(join("no-project", "threads")), own);
   assert.ok((await stat(own)).isDirectory());
   assert.deepEqual(await readdir(own), []);
-  await threads.until(
-    "own folder stored",
-    (list) => list.find((t) => t._id === loose.threadId)?.folder?.path === own,
-  );
+  assert.equal((await localFolders()).find((link) => link.threadId === loose.threadId)?.path, own);
+  assert.equal((await b.query(api.threads.get, { threadId: loose.threadId })).folder.path, undefined);
   assert.equal(await a.action(api.folders.resolve, { threadId: loose.threadId }), own);
-  await assert.rejects(
-    a.mutation(api.threads.setFolder, { threadId: loose.threadId, path: "/elsewhere" }),
-    /already has a folder/,
-  );
-  await assert.rejects(
-    a.mutation(api.threads.setFolder, { threadId: started.threadId, path: "/elsewhere" }),
-    /already has a folder/,
-  );
-  // Own folders are not offered as starting points; the newest chosen folder comes first.
+  for (const { threadId } of [loose, started]) {
+    await assert.rejects(a.action(api.folders.attach, { threadId, path: home }), /original checkout/);
+  }
+  // Own folders are not offered as starting points.
   const other = join(home, "website");
-  await a.mutation(api.threads.start, { text: "Fix the header", folder: { kind: "chosen", path: other } });
-  assert.deepEqual(await a.query(api.threads.recentFolders, {}), [other, project]);
+  await mkdir(other);
+  await a.action(api.folders.startLocal, { text: "Fix the header", path: other });
+  assert.deepEqual(await chosen(), [other, project].sort());
 
   // Rename and delete, seen live by the other window.
   await a.mutation(api.threads.rename, { threadId: started.threadId, title: "CSV export" });
@@ -216,10 +215,10 @@ try {
     a.mutation(api.threads.rename, { threadId: started.threadId, title: " " }),
     /must not be empty/,
   );
-  await a.mutation(api.threads.remove, { threadId: started.threadId });
+  assert.equal(await a.action(api.threads.removeLocal, { threadId: started.threadId }), null);
   await threads.until("deleted", (list) => !list.some((t) => t._id === started.threadId));
   assert.deepEqual(await b.query(api.messages.list, { threadId: started.threadId }), []);
-  assert.deepEqual(await a.query(api.threads.recentFolders, {}), [other]);
+  assert.deepEqual(await chosen(), [other]);
 
   // A window without a local part cannot make folders.
   assert.deepEqual(await b.action(api.folders.resolve, { threadId: loose.threadId }), {
@@ -233,10 +232,13 @@ try {
   await installBasicAuth(plugins);
   const shared = await serve(plugins, "shared", true);
   const owner = (await connect(shared, ownerToken)).client;
-  const member = (await connect(shared, (await signInMember(shared, ownerToken, "Noor")).key, launch)).client;
+  const { key } = await signInMember(shared, ownerToken, "Noor");
+  const revision = runner.setRemote({ origin: new URL(shared).origin.replace(/^ws/, "http"), key });
+  assert.equal(await runner.waitRemote(revision), "registered");
+  const member = (await connect(shared, key, launch)).client;
   const mine = await owner.mutation(api.threads.start, { text: "Owner's thread", folder: { kind: "own" } });
   await assert.rejects(
-    member.mutation(api.threads.setFolder, { threadId: mine.threadId, path: "/tmp/elsewhere" }),
+    member.action(api.folders.attach, { threadId: mine.threadId, path: home }),
     /Only the person who started this thread/,
   );
   for (const attempt of [
@@ -254,7 +256,7 @@ try {
   assert.equal((await owner.query(api.threads.get, { threadId: theirs.threadId })).title, "My thread");
   await member.action(api.threads.removeLocal, { threadId: theirs.threadId });
   assert.equal(await owner.query(api.threads.get, { threadId: theirs.threadId }), null);
-  await owner.mutation(api.threads.setFolder, { threadId: mine.threadId, path: "/home/owner/own" });
+  assert.equal(await member.action(api.folders.resolve, { threadId: mine.threadId }), null);
   console.log(
     "chat threads: start, folders, replies, live messages, transcript limits, rename, delete, member refused",
   );

@@ -2,7 +2,7 @@ import { errorText } from "../../shared/turn-shared";
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useClient, useShortcuts } from "@tokamaq/sdk/client";
-import { Icon, Kbd, Tooltip } from "@tokamaq/ui";
+import { Button, Icon, Kbd } from "@tokamaq/ui";
 import type { ComposerProps } from "plugin:chat/client";
 import type { Answer } from "../../contracts";
 import { lockIcon } from "../lib/icons";
@@ -17,11 +17,11 @@ let shown = 0;
 const DIGIT_GRACE_MS = 500;
 
 /**
- * The permission question on the composer (Paper "System · rules", Composer
- * anatomy, state "Needs you"): the lock, "Claude wants to run" and the command
- * in mono on the tray above the prompt, then Approve, Always allow this
- * session, Decline and Cancel on keys 1 to 4. Paper's row has Deny and Allow;
- * the ticket's four answers take their place, Approve as the one dark button.
+ * The permission question on the composer, as an amber "Needs you" band above
+ * the prompt (Paper "Flow · AI turns & delegation", artboard 3): the lock,
+ * "Claude wants to run" and the command in mono, then the answers with their
+ * keys showing, Cancel 4, Decline 3, Always allow this session 2 and Approve 1
+ * as the one dark button. It eases in from just below.
  * Shown only to the sender, on the device that runs the turn
  * (`turns:questions`), while their turn waits.
  */
@@ -90,32 +90,28 @@ export function PermissionCard(props: ComposerProps): JSX.Element {
           ref={(element: HTMLDivElement) => (root = element)}
           role="group"
           aria-label="Permission question"
-          class="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 ps-3 pe-1"
+          data-part="needs-you"
+          class="flex flex-col rounded-sm bg-warn-tint inset-ring inset-ring-warn/15 py-1 ps-3 pe-1 motion-safe:transition-all motion-safe:duration-300 starting:translate-y-1 starting:opacity-0"
         >
-          <div class="flex min-w-0 grow items-center gap-2">
+          <div class="flex h-8 min-w-0 items-center gap-2 pe-2">
             <Icon path={lockIcon} class="size-4 shrink-0 text-warn" />
             <span class="shrink-0 text-row font-medium text-ink">
               {asked().agent} wants to {asked().action}
             </span>
-            <code class="min-w-0 truncate text-data text-ink">{asked().subject}</code>
+            <code class="min-w-0 flex-1 truncate text-data text-ink">{asked().subject}</code>
           </div>
-          <Show when={!stuck()} fallback={<span class="pe-3 text-label text-ink-3">{stuck()}</span>}>
-            <div class="ms-auto flex shrink-0 items-center gap-1">
-              <For each={answers}>
-                {(choice, index) => (
-                  <Tooltip.Root>
-                    <Tooltip.Trigger
-                      variant={index() === 0 ? "primary" : "outline"}
-                      disabled={sending()}
-                      aria-keyshortcuts={String(index() + 1)}
-                      onClick={() => void reply(choice.answer)}
-                    >
-                      {choice.label}
-                    </Tooltip.Trigger>
-                    <Tooltip.Content>
-                      <Kbd keys={String(index() + 1)} />
-                    </Tooltip.Content>
-                  </Tooltip.Root>
+          <Show when={!stuck()} fallback={<span class="ps-6 pe-3 pb-2 text-label text-ink-3">{stuck()}</span>}>
+            <div class="flex flex-wrap items-center justify-end gap-1 pb-1">
+              <For each={shownAnswers}>
+                {(choice) => (
+                  <Button
+                    variant={choice.key === 1 ? "primary" : choice.key === 4 ? "ghost" : "outline"}
+                    disabled={sending()}
+                    aria-keyshortcuts={String(choice.key)}
+                    onClick={() => void reply(choice.answer)}
+                  >
+                    {choice.label} <Kbd keys={String(choice.key)} />
+                  </Button>
                 )}
               </For>
             </div>
@@ -125,6 +121,13 @@ export function PermissionCard(props: ComposerProps): JSX.Element {
     </Show>
   );
 }
+
+/**
+ * The answers as the band shows them, the quietest first and Approve last
+ * (Paper artboard 3): Cancel 4, Decline 3, Always allow this session 2,
+ * Approve 1. Each keeps its key from `answers`.
+ */
+const shownAnswers = answers.map((choice, index) => ({ ...choice, key: index + 1 })).reverse();
 
 /** True when keys go into text the person is writing: a field or editor that already holds text. */
 function typing(target: Element | null): boolean {

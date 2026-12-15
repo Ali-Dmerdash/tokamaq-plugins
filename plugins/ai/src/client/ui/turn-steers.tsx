@@ -2,7 +2,8 @@ import { For, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useClient } from "@tokamaq/sdk/client";
 import { Avatar, Icon } from "@tokamaq/ui";
-import { messageText, type MessageProps } from "plugin:chat/client";
+import type { MessageProps } from "plugin:chat/client";
+import { ReplyText } from "./reply-text";
 import { steerIcon } from "../lib/icons";
 import { useTurn } from "../lib/replies";
 import { steeredBody } from "../lib/steers";
@@ -12,30 +13,34 @@ import { steeredBody } from "../lib/steers";
  * follow-up arrived, with the follow-up drawn between the two parts as the
  * person's own message, under a quiet "Steer" label. The text pieces keep
  * chat's body text style (`plugins/chat/src/client/ui/message.tsx`), and the
- * text is chat's (`messageText`), so streaming and copying read as before.
+ * text comes from the active reply or the finished Chat message.
  * Steers belong to the reply, even after the agent stops or the window reloads.
  */
 export function SteeredBody(props: MessageProps): JSX.Element {
   const turn = useTurn(useClient(), props);
-  const pieces = () => {
+  const pieces = (text: string) => {
     const t = turn();
-    return t ? steeredBody(messageText(props.message), t) : [];
+    return t ? steeredBody(text, t) : [];
   };
   return (
     <div data-part="body" class="flex max-w-read flex-col gap-4">
       {/* By position, so streamed text updates its piece in place instead of redrawing it. */}
-      <For each={pieces()} keyed={false}>
-        {(piece) => (
-          <Switch>
-            <Match when={piece().kind === "text"}>
-              <div class="text-read break-words whitespace-pre-wrap text-ink">{piece().text}</div>
-            </Match>
-            <Match when={piece().kind === "steer"}>
-              <Steer text={piece().text} sender={turn()?.sender.name ?? "You"} />
-            </Match>
-          </Switch>
+      <ReplyText reply={props} turnId={turn()?._id}>
+        {(text) => (
+          <For each={pieces(text())} keyed={false}>
+            {(piece) => (
+              <Switch>
+                <Match when={piece().kind === "text"}>
+                  <div class="text-read break-words whitespace-pre-wrap text-ink">{piece().text}</div>
+                </Match>
+                <Match when={piece().kind === "steer"}>
+                  <Steer text={piece().text} sender={turn()?.sender.name ?? "You"} />
+                </Match>
+              </Switch>
+            )}
+          </For>
         )}
-      </For>
+      </ReplyText>
     </div>
   );
 }

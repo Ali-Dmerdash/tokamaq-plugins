@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { authCaller, isFailure } from "../../node_modules/@tokamaq/sdk/src/index.ts";
 import { signedIn } from "./signed-in.mjs";
-import { begin, finish, replyToken } from "./turn-functions.mjs";
+import {
+  beginPublished, finish, installOutputClient, localSession, publish, rememberSession, replyToken,
+} from "./turn-functions.mjs";
 import { installMemberFolderProbe, folderProbe } from "./member-folder-probe.mjs";
 
-const h = await signedIn({ name: "ai-threads" });
+const h = await signedIn({ name: "ai-threads", prepare: installOutputClient });
 const { ai, chat } = h.api;
 const CODEX = { id: "codex", name: "Codex" };
 const CLAUDE = { id: "claude", name: "Claude" };
@@ -26,13 +28,34 @@ function format(history) {
   return history.map(({ role, name, text }) => `${role} ${name}: ${text}`).join("\n");
 }
 
+async function localDesk(label) {
+  const address = await h.serve(label, { shared: true });
+  return h.connect(address, { local: true, attach: true, token: await h.ownerDevice(address, "Desk") });
+}
+
+async function start(client, text, path) {
+  const sent = await client.action(chat.folders.startLocal, { text, path });
+  assert.equal(sent.warning, undefined);
+  assert.equal(await client.action(chat.folders.resolve, { threadId: sent.threadId }), path);
+  return sent;
+}
+
 async function contextTurn(client, { threadId, messageId, folder, agent, ...more }) {
-  const started = await begin(client, { threadId, messageId, folder, agent, model: "context", ...more });
+  const started = await beginPublished(client, { threadId, messageId, agent, model: "context", ...more });
   assert.ok(!isFailure(started), JSON.stringify(started));
-  await client.mutation(ai.turns.write, { turnId: started.turnId, text: "Stored reply" });
-  assert.equal(await finish(client, started.turnId, "done", { sessionId: started.sessionId ?? crypto.randomUUID() }), "done");
+  assert.equal(await client.action(chat.folders.resolve, { threadId }), folder);
+  assert.equal(started.sessionId, undefined, "the server hands out a predecessor, never its vendor session");
+  const sessionId = started.resumeFrom
+    ? await localSession(client, { threadId, turnId: started.resumeFrom })
+    : undefined;
+  await publish(client, { turnId: started.turnId, text: "Stored reply" });
+  assert.equal(await finish(client, started.turnId), "done");
+  const key = { threadId, turnId: started.turnId };
+  await rememberSession(client, { ...key, sessionId: sessionId ?? crypto.randomUUID() });
+  const saved = await localSession(client, key);
   const row = (await client.query(ai.turns.list, { threadId })).find(({ _id }) => _id === started.turnId);
-  return { ...started, row, context: format(started.history) };
+  assert.equal(row.sessionId, undefined, "vendor sessions stay in the Runner database");
+  return { ...started, row, sessionId, saved, context: format(started.history) };
 }
 
 /**
@@ -41,13 +64,9 @@ async function contextTurn(client, { threadId, messageId, folder, agent, ...more
  * agent, a fresh session gets the full text of every earlier message.
  */
 async function sessionsAndHistory() {
-  const address = await h.serve("sessions");
-  const desk = await h.connect(address, { local: true });
+  const desk = await localDesk("sessions");
   const folder = await h.folder("sessions-app");
-  const sent = await desk.mutation(chat.threads.start, {
-    text: "Plan the CSV export",
-    folder: { kind: "chosen", path: folder },
-  });
+  const sent = await start(desk, "Plan the CSV export", folder);
   const threadId = sent.threadId;
   const turn = async (messageId, agent, more = {}) =>
     contextTurn(desk, { threadId, messageId, folder, agent, ...more });
@@ -57,12 +76,13 @@ async function sessionsAndHistory() {
   assert.equal(first.prompt, "Plan the CSV export");
   assert.deepEqual(first.history, []);
   assert.equal(first.sessionId, undefined);
-  assert.ok(first.row.sessionId);
+  assert.ok(first.saved);
 
   const second = await turn(await post("Now write it"), CLAUDE);
   assert.equal(second.prompt, "Now write it");
-  assert.equal(second.sessionId, first.row.sessionId);
-  assert.equal(second.row.sessionId, first.row.sessionId);
+  assert.equal(second.resumeFrom, first.turnId);
+  assert.equal(second.sessionId, first.saved);
+  assert.equal(second.saved, first.saved);
 
   const switched = await turn(await post("Review it"), CODEX, { mode: "plan" });
   assert.equal(switched.sessionId, undefined);
@@ -78,11 +98,11 @@ async function sessionsAndHistory() {
   assert.equal(back.sessionId, undefined);
   assert.match(back.context, /agent Codex: Stored reply/);
 
-  const { turnId } = await begin(desk, {
-    threadId, messageId: await post("Run the tests"), folder, agent: CODEX,
+  const { turnId } = await beginPublished(desk, {
+    threadId, messageId: await post("Run the tests"), agent: CODEX,
   });
   const startedAt = Date.now();
-  await desk.mutation(ai.turns.write, {
+  await publish(desk, {
     turnId, text: "All tests pass.", thinking: "Private thinking",
     steps: [{ key: "test", type: "tool", kind: "command", title: "pnpm test", detail: "22 passed", state: "running", startedAt }],
   });
@@ -101,15 +121,13 @@ async function sessionsAndHistory() {
  * a note saying how many earlier messages are left out, and never that line.
  */
 async function longThreads() {
-  const address = await h.serve("long");
-  const desk = await h.connect(address, { local: true });
+  const desk = await localDesk("long");
   const folder = await h.folder("long-app");
-  const start = (text) =>
-    desk.mutation(chat.threads.start, { text, folder: { kind: "chosen", path: folder } });
+  const send = (text) => start(desk, text, folder);
   const post = (threadId, text) => desk.mutation(chat.messages.post, { threadId, text });
 
   // One message too large to show (over 768 KB): left out and counted, never passed as its stand-in line.
-  const huge = await start("First");
+  const huge = await send("First");
   await post(huge.threadId, "x".repeat(800_000));
   const after = await post(huge.threadId, "After the big one");
   const one = await contextTurn(desk, { threadId: huge.threadId, messageId: after, folder, agent: CLAUDE });
@@ -122,7 +140,7 @@ async function longThreads() {
   );
 
   // The window shows 200 messages; the fresh agent still gets the first one.
-  const many = await start("Oldest history marker");
+  const many = await send("Oldest history marker");
   for (let i = 0; i < 205; i++) await post(many.threadId, `Earlier line ${i}`);
   const final = await post(many.threadId, "Read the full history");
   const full = await contextTurn(desk, { threadId: many.threadId, messageId: final, folder, agent: CLAUDE });
@@ -131,7 +149,7 @@ async function longThreads() {
   assert.doesNotMatch(full.context, /earlier messages? of this thread .* left out/);
 
   // More than fits: the oldest messages are left out and counted.
-  const long = await start("First");
+  const long = await send("First");
   await post(long.threadId, "a".repeat(500_000));
   await post(long.threadId, "b".repeat(500_000));
   const last = await post(long.threadId, "Last");
@@ -151,16 +169,13 @@ async function longThreads() {
  */
 async function choicesBelongToTheThread() {
   const pluginsDir = await installMemberFolderProbe(h);
-  const local = { local: true, pluginsDir };
+  const local = { local: true, attach: true, pluginsDir };
   const address = await h.serve("shared", { shared: true, pluginsDir });
   const laptop = await h.connect(address, { ...local, token: await h.ownerDevice(address, "Laptop") });
   const desktop = await h.connect(address, { ...local, token: await h.ownerDevice(address, "Desktop") });
   const member = await h.connect(address, { ...local, token: (await h.signInMember(address, "Noor")).key });
   const folder = await h.folder("shared-app");
-  const sent = await laptop.mutation(chat.threads.start, {
-    text: "Start here",
-    folder: { kind: "chosen", path: folder },
-  });
+  const sent = await start(laptop, "Start here", folder);
   const threadId = sent.threadId;
   assert.equal(
     await laptop.query(ai.choices.get, { threadId }),
@@ -170,8 +185,8 @@ async function choicesBelongToTheThread() {
 
   // Discovery can update the running turn and its saved choices using the reply capability.
   const token = replyToken();
-  const first = await begin(laptop, {
-    threadId, messageId: sent.messageId, folder, agent: CLAUDE, model: "context",
+  const first = await beginPublished(laptop, {
+    threadId, messageId: sent.messageId, agent: CLAUDE, model: "context",
     effort: "extreme", speed: "warp", mode: "plan", access: "ask", replyToken: token,
   });
   await assert.rejects(laptop.mutation(ai.turns.useDiscoveredSettings, {
@@ -180,7 +195,11 @@ async function choicesBelongToTheThread() {
   const saved = { agent: CLAUDE, model: "context", effort: "low", speed: "standard", access: "ask" };
   const { agent: _agent, ...settings } = saved;
   await laptop.mutation(ai.turns.useDiscoveredSettings, { turnId: first.turnId, replyToken: token, ...settings });
-  await finish(laptop, first.turnId, "done", { sessionId: "laptop-session" });
+  await finish(laptop, first.turnId);
+  const sessionKey = { threadId, turnId: first.turnId };
+  await rememberSession(laptop, { ...sessionKey, sessionId: "laptop-session" });
+  assert.equal(await localSession(laptop, sessionKey), "laptop-session");
+  assert.equal(await localSession(desktop, sessionKey), null);
   assert.deepEqual(await member.query(ai.choices.get, { threadId }), saved, "the settings published for this turn omit mode");
 
   // A picker changes them only on a device with the thread’s folder.
@@ -202,6 +221,8 @@ async function choicesBelongToTheThread() {
   const desktopFolder = await h.folder("shared-app-desktop");
   await laptop.mutation(folderProbe.supply, { threadId, userId: user.id, deviceId: device.id, path: desktopFolder });
   assert.equal(await desktop.action(chat.folders.resolve, { threadId }), desktopFolder);
+  await desktop.action(chat.folders.attach, { threadId, path: desktopFolder });
+  assert.equal(await laptop.action(chat.folders.resolve, { threadId }), folder);
 
   const { effort, speed, access } = changed;
   const other = await contextTurn(desktop, {
@@ -215,7 +236,8 @@ async function choicesBelongToTheThread() {
   });
   assert.match(other.context, /^user Sam: Start here/);
   assert.equal(other.sessionId, undefined);
-  assert.notEqual(other.row.sessionId, "laptop-session");
+  assert.ok(other.saved);
+  assert.notEqual(other.saved, "laptop-session");
 
   // A member may post text, but cannot start an agent with the creator's Full access.
   const asked = await member.mutation(chat.messages.post, { threadId, text: "Noor asks" });
@@ -245,7 +267,7 @@ async function choicesBelongToTheThread() {
       { agent: CLAUDE.id, model: "context", effort: "high", speed: "fast", mode: undefined, access: "full" },
     ],
   );
-  const again = await begin(laptop, { threadId, messageId: sent.messageId, folder, agent: CLAUDE });
+  const again = await beginPublished(laptop, { threadId, messageId: sent.messageId, agent: CLAUDE });
   assert.ok(isFailure(again) && again.kind === "Answered", "a message gets one turn");
 
   // The member's chat-only message belongs to the next turn on the same desktop.

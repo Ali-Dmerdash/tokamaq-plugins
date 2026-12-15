@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 
 export async function promptLimits(client, ai, chat, project) {
-  const { threadId } = await client.mutation(chat.threads.start, {
+  const { threadId, warning } = await client.action(chat.folders.startLocal, {
     text: "h".repeat(740 * 1024),
-    folder: { kind: "chosen", path: project },
+    path: project,
   });
+  assert.equal(warning, undefined);
+  assert.equal(await client.action(chat.folders.resolve, { threadId }), project);
+  assert.ok(!JSON.stringify(await client.query(chat.threads.get, { threadId })).includes(project));
   await client.mutation(chat.messages.post, { threadId, text: "newest history" });
   const fitting = "😀".repeat(80_000);
   const settings = { threadId, agent: { id: "claude", name: "Claude" }, model: "sonnet", access: "full" };
   const begin = (messageId) => client.mutation(ai.turns.begin, {
-    ...settings, messageId, folder: project, replyToken: randomBytes(32).toString("hex"),
+    ...settings, messageId, published: true, replyToken: randomBytes(32).toString("hex"),
   });
   const finish = (turnId) => client.mutation(ai.turns.finish, { turnId, state: "done", finishedAt: Date.now() });
   const { turnId, prompt, history } = await begin(await client.mutation(chat.messages.post, { threadId, text: fitting }));

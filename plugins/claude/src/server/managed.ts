@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import * as crypto from "node:crypto";
-import { action, isFailure, TIMED_OUT, v, within, type CallerActionContext, type Failure, type RunningProcess } from "@tokamaq/sdk";
+import { runner, isFailure, TIMED_OUT, v, within, type CallerActionContext, type Failure, type RunningProcess } from "@tokamaq/sdk";
 import { api as aiApi } from "plugin:ai/server";
 import { StartFailure, type DiscoveryLaunch } from "./agent-start";
 import { managedClaudeArgs, managedClaudeEnv, managedSignInCommand, PINNED_CLAUDE } from "./managed-config";
@@ -89,8 +89,7 @@ export async function applyClaudeClient(ctx: CallerActionContext, client: "own" 
   return unwrap(await ctx.use(aiApi).managedSetClient({ agentId: "claude", client, onlyIfMissing }));
 }
 
-export const setClient = action({
-  on: "caller",
+export const setClient = runner.action({
   args: { client: v.union(v.literal("own"), v.literal("managed")), onlyIfMissing: v.optional(v.boolean()) },
   handler: (ctx, { client, onlyIfMissing }) => applyClaudeClient(ctx, client, onlyIfMissing),
 });
@@ -128,8 +127,7 @@ export async function startClaudeSignIn(ctx: CallerActionContext): Promise<Login
   return run;
 }
 
-export const signInManaged = action({
-  on: "caller",
+export const signInManaged = runner.action({
   description: "Run Claude Code's own sign-in in the managed configuration folder.",
   args: {},
   handler: (ctx): Promise<LoginResult> => startClaudeSignIn(ctx),

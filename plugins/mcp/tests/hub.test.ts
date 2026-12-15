@@ -15,8 +15,8 @@ const auth: AuthContext = {
 };
 const call = { ...auth, threadId: "chat/threads:fixture" as Id<"threads">, depth: 0 };
 
-test("closing while the hub is loading its folder cancels startup", async () => {
-  const folder = Promise.withResolvers<string>();
+test("closing while the hub is checking authorization cancels startup", async () => {
+  const authorized = Promise.withResolvers<boolean>();
   const signal = new AbortController().signal;
   let scopes = 0;
   const host: HostBridge = {
@@ -24,7 +24,7 @@ test("closing while the hub is loading its folder cancels startup", async () => 
     op(operation, payload) {
       if (operation === "action.runQuery") {
         const { name } = payload as { name: string };
-        if (name.endsWith(":hubFolder")) return folder.promise;
+        if (name.endsWith(":hubAuthorized")) return authorized.promise;
         return [];
       }
       if (operation === "action.runMutation") return null;
@@ -33,13 +33,13 @@ test("closing while the hub is loading its folder cancels startup", async () => 
     async withPrograms(work) { scopes++; return work(async () => {}, host); },
   };
   const id = "fixture";
-  const opening = hold.invokeLocal!({ id }, host, auth, call);
+  const opening = hold.invokeLocal!({ id, folder: "/fixture" }, host, auth, call);
   expect(activeHubCount()).toBe(1);
   expect(await ready.invokeLocal!({ id }, host, auth, call)).toBeNull();
   try {
     await closeTurn.invokeLocal!({ id }, host, auth, call);
   } finally {
-    folder.resolve("/fixture");
+    authorized.resolve(true);
     await opening;
   }
   expect(activeHubCount()).toBe(0);
@@ -112,7 +112,7 @@ test("a failed initialize opens once per request and the next request uses the r
       if (operation === "functions.list") return [];
       if (operation === "action.runQuery") {
         const { name } = payload as { name: string };
-        if (name.endsWith(":hubFolder")) return "/fixture";
+        if (name.endsWith(":hubAuthorized")) return true;
         return [];
       }
       throw new Error("Unexpected host operation");
@@ -140,7 +140,7 @@ test("a failed initialize opens once per request and the next request uses the r
         },
       },
     }]);
-    holding = hold.invokeLocal!({ id }, host, auth, call);
+    holding = hold.invokeLocal!({ id, folder: "/fixture" }, host, auth, call);
     for (let poll = 0; poll < 100 && !await ready.invokeLocal!({ id }, host, auth, call); poll++) await Bun.sleep(5);
     expect(await activate.invokeLocal!({ id }, host, auth, call)).toBe(true);
     const invoke = () => callTool.invokeLocal!({ id, name: "fixture__echo", args: {} }, host, auth, call);

@@ -7,7 +7,7 @@ import {
   createAgentInfo, discoverCatalog, DISCOVERY_MS, interruptibleLaunch, locate, remaining,
   type DiscoveryLaunch,
 } from "./agent-start";
-import { action, provide, type CallerActionContext } from "@tokamaq/sdk";
+import { runner, provide, type CallerActionContext } from "@tokamaq/sdk";
 import * as ai from "plugin:ai/contracts";
 import { resolveRelease } from "./releases";
 import { applyClaudeClient, claudeChoice, claudeNeedsDownload, managedClaude, managedSignInCommand, prepareManagedClaude, signOutClaudeManaged, startClaudeSignIn } from "./managed";
@@ -48,8 +48,7 @@ const readClaudeInfo = createAgentInfo<ai.Info>({
   },
 });
 
-const info = action({
-  on: "caller",
+const info = runner.action({
   handler: async (
     ctx,
     { launchSettings, ...opts }: Parameters<ai.Agent["info"]>[0],
@@ -172,8 +171,7 @@ async function choices(
   }
 }
 
-const start = action({
-  on: "caller",
+const start = runner.action({
   handler: (ctx, run: ai.Run) => interruptibleLaunch<ai.Run, ai.TurnResult>(run, async (launch) => {
     if (run.launchSettings) {
       const { choice, revision } = await claudeChoice(ctx);
@@ -201,26 +199,21 @@ const start = action({
   }),
 });
 
-const setClient = action({
-  on: "caller",
+const setClient = runner.action({
   handler: (ctx, { client, onlyIfMissing }: { client: ai.ClientChoice; onlyIfMissing?: boolean }) =>
     applyClaudeClient(ctx, client, onlyIfMissing),
 });
-const prepareManaged = action({
-  on: "caller",
+const prepareManaged = runner.action({
   handler: (ctx) => prepareManagedClaude(ctx),
 });
-const signInManaged = action({
-  on: "caller",
+const signInManaged = runner.action({
   handler: (ctx) => startClaudeSignIn(ctx),
 });
-const signOutManaged = action({
-  on: "caller",
+const signOutManaged = runner.action({
   handler: (ctx) => signOutClaudeManaged(ctx),
 });
 
-const managedRelease = action({
-  on: "caller",
+const managedRelease = runner.action({
   handler: (_ctx, { latest }: { latest: boolean }) => resolveRelease(latest),
 });
 

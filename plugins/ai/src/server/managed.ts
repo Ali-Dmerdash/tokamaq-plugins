@@ -3,7 +3,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { action, TIMED_OUT, v, within, type CallerActionContext } from "@tokamaq/sdk";
+import { runner, TIMED_OUT, v, within, type CallerActionContext } from "@tokamaq/sdk";
 import { TOKAMAQ_PLUGIN_SKILL, TOKAMAQ_PLUGIN_SKILL_DIR } from "./tokamaq-skill";
 
 export type Choice = "own" | "managed";
@@ -621,15 +621,13 @@ function clientFor(spec: {
 }
 
 /** Read whether `agentId` uses Tokamaq's managed copy or the person's own setup on this device. */
-export const managedChoice = action({
-  on: "caller",
+export const managedChoice = runner.action({
   args: { agentId: v.string() },
   handler: (ctx, { agentId }) => clientFor({ agentId }).choice(ctx),
 });
 
 /** Save whether `agentId` uses Tokamaq's managed copy or the person's own setup on this device. */
-export const managedSetClient = action({
-  on: "caller",
+export const managedSetClient = runner.action({
   args: {
     agentId: v.string(),
     client: v.union(v.literal("own"), v.literal("managed")),
@@ -644,8 +642,7 @@ export const managedSetClient = action({
 });
 
 /** Return true if the pinned binary for `agentId` is not yet cached on this machine. */
-export const managedNeedsDownload = action({
-  on: "caller",
+export const managedNeedsDownload = runner.action({
   args: {
     agentId: v.string(),
     pinned: v.optional(pinnedListValidator),
@@ -654,8 +651,7 @@ export const managedNeedsDownload = action({
 });
 
 /** Prepare the isolated home, install Tokamaq's global skills, and ensure the pinned binary is present. */
-export const managedPrepare = action({
-  on: "caller",
+export const managedPrepare = runner.action({
   args: {
     agentId: v.string(),
     displayName: v.string(),

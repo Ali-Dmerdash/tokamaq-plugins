@@ -12,6 +12,7 @@ export type ThreadLike = {
   readonly _id: string;
   readonly title: string;
   readonly parentThreadId?: string;
+  readonly folderOrigin?: string;
   readonly folder?: { readonly kind: "chosen"; readonly path: string } | { readonly kind: "own"; readonly path?: string };
   readonly updatedAt: number;
 };
@@ -118,7 +119,7 @@ export function groupCodeThreads<T extends ThreadLike>(
     // Child threads appear under their parent thread, not as top-level rows.
     if (t.parentThreadId && byId.has(t.parentThreadId)) continue;
 
-    const folderPath = t.folder?.kind === "chosen" ? normalizePath(t.folder.path) : "";
+    const folderPath = t.folder?.kind === "chosen" ? normalizePath(t.folderOrigin ?? t.folder.path) : "";
     if (!folderPath) {
       chatOnlyCount++;
       continue;

@@ -162,6 +162,8 @@ async function interrupt(ctx: MutationContext<Model>, turn: Turn, now: number, r
     await ctx.use(chat).writeReply({
       messageId: turn.replyId as ArgsOf<typeof chat.writeReply>["messageId"],
       token: turn.replyToken,
+      // The active answer lives on the turn until it is sealed in Chat.
+      ...(turn.outputVersion !== undefined && { text: turn.text ?? "" }),
       done: true,
       ...(stopped
         ? { outcome: "cancelled" as const, ...(turn.stoppedBy && { error: `by ${turn.stoppedBy.name}` }) }

@@ -64,9 +64,9 @@ test("a turn names the large file it skipped and deleting the thread removes its
     await writeFile(large, "");
     await truncate(large, maxNewFileBytes + 1);
 
-    const started = await client.mutation(chat.threads.start, {
+    const started = await client.action(chat.folders.startLocal, {
       text: "Check the project",
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
     await runSeededTurn(client, { ...started, folder }, {
       edit: () => writeFile(join(folder, "agent.txt"), "written by the agent\n"),
@@ -104,9 +104,9 @@ test("reopening Chat removes local snapshots of a thread deleted elsewhere", asy
     const snapshots = () =>
       git("for-each-ref", "--format=%(refname)", "refs/tokamaq/threads").split("\n").filter(Boolean);
 
-    const started = await client.mutation(chat.threads.start, {
+    const started = await client.action(chat.folders.startLocal, {
       text: "Save a snapshot",
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
     await runSeededTurn(client, { ...started, folder }, {
       edit: () => writeFile(join(folder, "agent.txt"), "written by the agent\n"),
@@ -157,13 +157,13 @@ test("a turn's change card opens the files panel and the branch chip follows the
     await page.getByRole("button", { name: "Join", exact: true }).click();
     await page.getByRole("textbox", { name: "Your name" }).fill("Sam");
     await page.getByRole("button", { name: `Open ${address}`, exact: true }).click();
-    await expect(page.getByRole("status", { name: "Connection status" })).toHaveText(address);
+    await expect(page.getByRole("button", { name: `Server: ${address}`, exact: true })).toHaveText(address);
 
     const client = await desk.connect();
     const title = `Add a CSV export ${crypto.randomUUID().slice(0, 8)}`;
-    const started = await client.mutation(chat.threads.start, {
+    const started = await client.action(chat.folders.startLocal, {
       text: title,
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
     await runSeededTurn(client, { ...started, folder }, {
       edit: async () => {
@@ -219,7 +219,7 @@ test("a turn's change card opens the files panel and the branch chip follows the
     await page.getByRole("button", { name: "Files panel" }).click();
     await expect(readme).toBeVisible();
 
-    // Folder metadata enables Layout, but this browser has no local snapshots or branch.
+    // This browser shares the conversation, but has no checkout on this device.
     const plain = await browser.newPage();
     try {
       await plain.addInitScript(
@@ -231,7 +231,9 @@ test("a turn's change card opens the files panel and the branch chip follows the
       await expect(conversation(plain).getByText("You wrote: Say it back")).toBeVisible();
       await expect(conversation(plain).getByRole("button", { name: /^Review turn/ })).toHaveCount(0);
       await expect(plain.getByRole("img", { name: /^Branch / })).toHaveCount(0);
-      await expect(plain.getByRole("button", { name: "Thread only" })).toHaveAttribute("aria-pressed", "true");
+      await expect(plain.getByRole("group", { name: "Layout" })).toHaveCount(0);
+      await expect(plain.getByRole("img", { name: /^Folder / })).toHaveCount(0);
+      await expect(plain.locator("body")).not.toContainText(folder);
       await expect(plain.getByRole("region", { name: "Files" })).toHaveCount(0);
     } finally {
       await plain.close();
@@ -250,9 +252,9 @@ test("a chosen folder allows browsing before Git tracking starts", async ({ brow
   try {
     const desk = await asDesktop(context);
     const client = await desk.connect();
-    const started = await client.mutation(chat.threads.start, {
+    const started = await client.action(chat.folders.startLocal, {
       text: "Hello without Git",
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
     await runSeededTurn(client, { ...started, folder }, { reply: "You wrote: Hello without Git" });
 
@@ -314,9 +316,9 @@ test("a thread in Git from the start never says Started tracking, even after a f
     const blocker = join(folder, ".git/refs/tokamaq");
     await writeFile(blocker, "");
 
-    const started = await client.mutation(chat.threads.start, {
+    const started = await client.action(chat.folders.startLocal, {
       text: "Blocked first turn",
-      folder: { kind: "chosen", path: folder },
+      path: folder,
     });
     await runSeededTurn(client, { ...started, folder });
 

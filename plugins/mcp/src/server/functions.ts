@@ -1,5 +1,5 @@
-import { createFunctions } from "@tokamaq/sdk";
+import { createServer } from "@tokamaq/sdk";
 import schema from "./schema";
 
-export const { action, query, mutation, internalAction, internalQuery, internalMutation } =
-  createFunctions(schema);
+export const { query, mutation, internalAction, internalQuery, internalMutation } =
+  createServer(schema);

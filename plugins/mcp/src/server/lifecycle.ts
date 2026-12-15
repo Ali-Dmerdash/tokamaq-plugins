@@ -1,8 +1,7 @@
-import { createApi, pluginOnly, v, type FunctionReference } from "@tokamaq/sdk";
+import { runner, createApi, pluginOnly, v, type FunctionReference } from "@tokamaq/sdk";
 import { internal } from "./_generated/internal";
 import { enabledTools, toCatalog } from "./catalog";
 import { grantLifetime, publicFunctions, unavailable } from "./core";
-import { action } from "./functions";
 import { recoverClosed } from "./recovery";
 import { newToken, tokenHash } from "./token";
 import { stopHub } from "./hub";
@@ -12,10 +11,9 @@ import { filterPluginTools } from "./thread-overrides";
 const ai = createApi<{ "task-data": { isChild: FunctionReference<"query", Record<string, never>, boolean> } }>("ai");
 
 
-export const openTurn = pluginOnly(action({
-  on: "caller",
-  args: { threadId: v.string(), turnId: v.string(), folder: v.string(), ticket: v.string(), agentId: v.string() },
-  async handler(ctx, { ticket, agentId, ...turn }) {
+export const openTurn = pluginOnly(runner.action({
+  args: { threadId: v.string(), turnId: v.string(), ticket: v.string(), agentId: v.string() },
+  async handler(ctx, { ticket, agentId, threadId, turnId }) {
     await recoverClosed(ctx, internal.sessions);
     const id = newToken();
     const token = newToken();
@@ -24,7 +22,7 @@ export const openTurn = pluginOnly(action({
     let grant: string | undefined;
     let expiresAt = Date.now() + grantLifetime;
     try {
-      if (!ctx.call.threadId || ctx.call.threadId !== turn.threadId)
+      if (!ctx.call.threadId || ctx.call.threadId !== threadId)
         return { notice: "MCP unavailable: the turn has no caller thread." };
       if (!/^[a-f0-9]{64}$/.test(ticket))
         return { notice: "MCP unavailable: the turn did not authorize a session." };
@@ -36,7 +34,7 @@ export const openTurn = pluginOnly(action({
       const catalog = toCatalog(await publicFunctions(ctx));
       const [rules, overrides, child] = await Promise.all([
         ctx.runQuery(internal.settings.ownRules, {}),
-        ctx.runQuery(internal.settings.ownThreadOverrides, { threadId: turn.threadId }),
+        ctx.runQuery(internal.settings.ownThreadOverrides, { threadId: threadId }),
         ctx.runQuery(ai["task-data"].isChild, {}),
       ]);
       const enabled = filterPluginTools(enabledTools(catalog, new Map(rules)), overrides);
@@ -45,7 +43,7 @@ export const openTurn = pluginOnly(action({
         .filter(({ functionName }) => canDelegate || !isTaskTool(functionName))
         .map(({ name, functionName, kind }) => ({ name, functionName, kind }));
       reserved = await ctx.runMutation(internal.sessions.reserve, {
-        id, hash, tools, ...turn, expiresAt, ticketHash: tokenHash(ticket),
+        id, hash, tools, threadId, turnId, expiresAt, ticketHash: tokenHash(ticket),
       });
       if (!reserved) return { notice: "MCP unavailable: the turn did not authorize a session." };
       grant = await ctx.runAction(internal.sessions.issue, {id});
@@ -69,8 +67,7 @@ export const openTurn = pluginOnly(action({
   },
 }));
 
-export const closeTurn = pluginOnly(action({
-  on: "caller",
+export const closeTurn = pluginOnly(runner.action({
   args: { id: v.string() },
   async handler(ctx, { id }) {
     try {

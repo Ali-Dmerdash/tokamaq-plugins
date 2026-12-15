@@ -1,4 +1,4 @@
-import { action, fail, mutation, query, v } from "@tokamaq/sdk";
+import { server, fail, v } from "@tokamaq/sdk";
 import { api as proxy } from "plugin:agent-proxy/server";
 
 /**
@@ -18,12 +18,12 @@ const isIdOf = (table: Kind, value: string) =>
 const gone = (what: "subscription" | "sign-in") => fail("NotFound", { message: `That ${what} is gone.` });
 
 /** The person's subscriptions and their sign-ins that have not ended. */
-export const list = query({
+export const list = server.query({
   handler: (ctx) => ctx.use(proxy).listSubscriptions({}),
 });
 
 /** Starts a sign-in and returns the company's page; `repair` signs a subscription in again. */
-export const startSignIn = action({
+export const startSignIn = server.action({
   args: {
     company: v.union(v.literal("anthropic"), v.literal("openai")),
     method: v.literal("subscription"),
@@ -36,32 +36,32 @@ export const startSignIn = action({
 });
 
 /** Finishes a sign-in with the address, or the code, the company's page ended on. */
-export const finishSignIn = action({
+export const finishSignIn = server.action({
   args: { id: v.string(), pasted: v.string() },
   handler: async (ctx, args) =>
     isIdOf("signIns", args.id) ? ctx.use(proxy).finishSignIn(args) : gone("sign-in"),
 });
 
 /** Stops waiting for a sign-in; nothing is left behind. */
-export const cancelSignIn = mutation({
+export const cancelSignIn = server.mutation({
   args: { id: v.string() },
   handler: async (ctx, args) =>
     isIdOf("signIns", args.id) ? ctx.use(proxy).cancelSignIn(args) : gone("sign-in"),
 });
 
-export const setLabel = mutation({
+export const setLabel = server.mutation({
   args: { id: v.string(), label: v.string() },
   handler: async (ctx, args) =>
     isIdOf("subscriptions", args.id) ? ctx.use(proxy).setLabel(args) : gone("subscription"),
 });
 
-export const setEnabled = mutation({
+export const setEnabled = server.mutation({
   args: { id: v.string(), enabled: v.boolean() },
   handler: async (ctx, args) =>
     isIdOf("subscriptions", args.id) ? ctx.use(proxy).setEnabled(args) : gone("subscription"),
 });
 
 /** Renews logins that run out soon; the screen asks while it is open. */
-export const renew = action({
+export const renew = server.action({
   handler: (ctx) => ctx.use(proxy).renewLogins({}),
 });

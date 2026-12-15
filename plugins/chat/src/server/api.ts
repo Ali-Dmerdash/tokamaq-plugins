@@ -5,7 +5,6 @@ export {
   get as getThread,
   creator as threadCreator,
   rename,
-  relocateFolder,
   remove,
 } from "./threads/threads";
 export {
@@ -20,4 +19,4 @@ export {
   prompt as readPrompt,
 } from "./messages/messages";
 export { start as startReply, write as writeReply } from "./replies/replies";
-export { callerFolder, deviceFolder } from "./folders/folders";
+export { callerFolder, deviceFolder, resolve as resolveFolder, startLocalTask } from "./folders/folders";

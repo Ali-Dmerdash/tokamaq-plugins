@@ -34,6 +34,17 @@ export const threadDeletedLocal = contract<ThreadDeletedLocal>("threadDeletedLoc
   dataMethods: true,
 });
 
+/** The local checkout owner (Code) supplies a worktree or remembers a chosen root for file actions. */
+export interface LocalCheckout {
+  worktree(input: { threadId: Id<"threads"> }): Promise<{ path: string; origin: string } | null>;
+  bind(input: { threadId: Id<"threads">; path: string }): Promise<void>;
+}
+
+export const localCheckout = contract<LocalCheckout>("localCheckout", {
+  on: "caller",
+  dataMethods: true,
+});
+
 /** Which member's folder is asked for: the thread, the member and the device they are on. */
 export interface MemberFolderRequest {
   readonly threadId: string;

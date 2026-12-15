@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createApi } from "../../node_modules/@tokamaq/sdk/src/index.ts";
 import { buildPluginsIn } from "../support/build-plugins.ts";
 import { connect, within } from "../support/harness.mjs";
 import { testTemp } from "../support/paths.mjs";
@@ -43,7 +42,8 @@ try {
     const hosts = await inspectHosts(runner);
     const pids = () => Object.fromEntries(hosts().map(({ id, pid }) => [id, pid]));
     const open = () => connect(runner.endpoint.ws, { token: runner.endpoint.token, launch: runner.launch, cleanup });
-    const ai = createApi("ai");
+    const { api: ai } = await import(join(sources, "ai/src/server/_generated/api.ts"));
+    const { api: chat } = await import(join(sources, "chat/src/server/_generated/api.ts"));
     const row = (client) => within(client.action(ai.agents.list, {}), "agent discovery");
     const first = await open();
     // Keep Claude and Codex on PATH lookup here so this routing test does not fetch pinned releases.
@@ -85,7 +85,7 @@ try {
     assert.equal(pids().ai, after.ai);
     assert.equal(pids().codex, after.codex);
     console.log("PASS agent routing: shared windows, isolated hosts, incompatible provider, reload and crash recovery");
-    await promptLimits(second, ai, createApi("chat"), scratch);
+    await promptLimits(second, ai, chat, scratch);
     await channelLimits(runner, plugins);
   } finally {
     for (const close of cleanup.reverse()) await close();

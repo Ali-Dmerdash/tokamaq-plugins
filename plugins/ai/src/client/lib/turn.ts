@@ -26,7 +26,6 @@ export async function startTurn(client: TokamaqClient, sent: Sent): Promise<void
     const result = await runWindowTurn(client, {
       threadId: sent.threadId,
       messageId: sent.messageId,
-      folder: sent.folder,
       agentId: resolved.agent.id,
       ...settings,
     });

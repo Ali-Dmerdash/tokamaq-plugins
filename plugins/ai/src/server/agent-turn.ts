@@ -50,7 +50,7 @@ export function startAgent(
   if (!history) throw new Error("The prompt and launch settings do not fit in the agent turn.");
   const address: TurnAddress = { threadId, turnId };
   let accepting = true;
-  const outputs = privateReports(reports, request.mcp, request.launchSettings);
+  const outputs = privateReports(reports, request.mcp, request.launchSettings, request.folder);
   const channel = openLocalChannel(
     provider,
     "start",
@@ -186,8 +186,9 @@ export function launchSecrets(settings?: PrivateLaunchSettings): string[] {
   ].filter((value): value is string => value !== undefined && [...value].length >= 16);
 }
 
-export function privateReports(reports: Reports, mcp: Run["mcp"], settings?: PrivateLaunchSettings) {
+export function privateReports(reports: Reports, mcp: Run["mcp"], settings?: PrivateLaunchSettings, folder?: string) {
   const values = launchSecrets(settings);
+  if (folder && folder.length > 1) values.push(folder, folder.replaceAll("\\", "/"));
   const redact = mcpRedactor(mcp, values);
   const text = mcpStreamRedactor(mcp, values);
   const thinking = mcpStreamRedactor(mcp, values);
@@ -203,7 +204,9 @@ export function privateReports(reports: Reports, mcp: Run["mcp"], settings?: Pri
       thinking: (value) => emit(reports.thinking, thinking.push(value)),
       plan: (value) => reports.plan(redact(value)),
       tasks: (items) => reports.tasks(items.map((task) => ({ ...task, text: redact(task.text) }))),
-      tool: (tool) => reports.tool({
+      tool: (tool) => reports.tool(tool.kind === "command" ? {
+        id: opaque(tool.id), kind: tool.kind, state: tool.state, title: "Command",
+      } : {
         ...tool, id: opaque(tool.id), title: redact(tool.title),
         ...(tool.detail !== undefined && { detail: redact(tool.detail) }),
       }),

@@ -30,3 +30,53 @@ export function taskWait(waitMs: number) {
 export function boundedError(error: string) {
   return line(error, LINE_CHARS * 4);
 }
+
+/** How long a task's title may be; the Delegated row ellipsizes it further at a word. */
+const TITLE_CHARS = 120;
+
+/**
+ * A task's title: the prompt's first non-empty line, without Markdown heading
+ * marks, cut at a word. The parent reply's Delegated rows show it.
+ */
+export function taskTitle(prompt: string): string {
+  const line = prompt.split("\n").map((part) => part.replace(/^#+\s*/, "").trim()).find(Boolean) ?? "";
+  if (line.length <= TITLE_CHARS) return line;
+  const cut = line.slice(0, TITLE_CHARS);
+  const space = cut.lastIndexOf(" ");
+  return `${space > TITLE_CHARS / 2 ? cut.slice(0, space) : cut}…`;
+}
+
+/**
+ * Who a child's first prompt is from: the parent turn's agent as its reply
+ * header names it (the model, "Gemini 4 Neon", or the agent's name when no
+ * model is known), under `agent:<id>` like a reply's author. The child thread
+ * signs that prompt with it, next to the agent's mark, and the child agent is
+ * told the prompt was delegated rather than typed by the person.
+ */
+export function delegator(parent: { agent: { id: string; name: string }; modelName?: string }) {
+  const model = parent.modelName?.replace(/^(default)\s*\(recommended\)$/i, "$1").trim();
+  const prefix = `${parent.agent.name} `;
+  const label = !model
+    ? parent.agent.name
+    : model.toLowerCase().startsWith(prefix.toLowerCase()) && model.length > prefix.length
+      ? model.slice(prefix.length)
+      : model;
+  return { id: `agent:${parent.agent.id}`, name: label };
+}
+
+/**
+ * A delegated child's prompt as its agent receives it: a short note first,
+ * saying the parent thread's agent wrote this brief for the person, so the
+ * child does not take it as typed by them, then the brief as stored.
+ */
+export function delegatedPrompt(
+  text: string,
+  by: { id: string; name: string },
+  sender: { name: string },
+): string {
+  return (
+    `[Delegated task. ${by.name}, the agent in the parent thread, wrote this brief ` +
+    `on behalf of ${sender.name}; ${sender.name} did not type it. Do the task and ` +
+    `end with a short summary of what you did.]\n\n${text}`
+  );
+}

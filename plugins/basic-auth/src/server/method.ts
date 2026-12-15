@@ -1,10 +1,10 @@
-import { fail, internalAction, provide } from "@tokamaq/sdk";
+import { fail, provide, server } from "@tokamaq/sdk";
 import * as auth from "plugin:auth/contracts";
 import { internal } from "./_generated/internal";
 import { changePassword, createAccount, createOwner, resetPassword, signInFields } from "./accounts";
 import { MAX_PASSWORD_LENGTH, normalize } from "./credentials";
 
-const signIn = internalAction({
+const signIn = server.internalAction({
   args: signInFields,
   async handler(ctx, { usernameOrEmail, password }) {
     if ([...password].length > MAX_PASSWORD_LENGTH) return fail("WrongPassword", null);

@@ -76,7 +76,7 @@ function client(): TokamaqClient {
     action: async () => null,
     subscribe: (name: string, _args: JsonValue, onEvent: (event: { value: JsonValue }) => void) => {
       if (name !== "ai/turns:replies") throw new Error(`Unexpected query ${name}`);
-      queueMicrotask(() => onEvent({ value: [{ helpers: [], ...turn, replyId: "r1" }] as JsonValue }));
+      queueMicrotask(() => onEvent({ value: [{ helpers: [], delegated: [], ...turn, replyId: "r1" }] as JsonValue }));
       return () => {};
     },
   } as unknown as ClientTransport;

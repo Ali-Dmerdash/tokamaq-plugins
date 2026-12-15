@@ -30,3 +30,20 @@ export function ReplyHeader(props: MessageProps): JSX.Element {
     </header>
   );
 }
+
+/**
+ * Before "Gemini 4 Neon · delegated" on a delegated child's first prompt: the
+ * mark of the agent that wrote it, where the person's avatar would be (Paper
+ * "Flow · AI turns & delegation", Notes 04). Chat writes the name and time.
+ */
+export function DelegatedMark(props: MessageProps): JSX.Element {
+  const by = () => props.message.delegatedBy;
+  return (
+    <AgentMark
+      agentId={by()?.id.replace(/^agent:/, "")}
+      size={16}
+      label={by() ? `${by()!.name}, delegated` : undefined}
+      class="text-ink"
+    />
+  );
+}

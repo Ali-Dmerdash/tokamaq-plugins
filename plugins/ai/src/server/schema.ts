@@ -1,4 +1,4 @@
-import { defineSchema, defineTable, v, type Infer } from "@tokamaq/sdk";
+import { schema, table, t, v, type Infer } from "@tokamaq/sdk";
 
 /** A person or an agent as rows show them. */
 export const who = v.object({ id: v.string(), name: v.string() });
@@ -107,15 +107,38 @@ export const taskState = v.union(
   v.literal("starting"), v.literal("running"), v.literal("done"), v.literal("failed"), v.literal("stopped"),
 );
 
-export default defineSchema({
-  deviceModels: defineTable({
+/** Only public, bounded reports can enter the publication queue. Never attach credentials or raw process output. */
+export const progressFields = {
+  thinking: v.optional(v.string()),
+  tasks: v.optional(v.array(task)),
+  plan: v.optional(v.string()),
+  usage: v.optional(usage),
+  steps: v.optional(v.array(stepReport)),
+};
+export const outputFields = { turnId: v.id("turns"), version: t.number(), delta: t.string() };
+export const reportFields = { turnId: v.id("turns"), version: t.number(), ...progressFields };
+
+export default schema({
+  drafts: table({
+    turnId: v.id("turns"), version: t.number(), text: t.string(),
+  }).unique((f) => [f.turnId]).runner(),
+  output: table(outputFields).unique((f) => [f.turnId]).runner().sync(),
+  progress: table(reportFields).unique((f) => [f.turnId]).runner().sync(),
+  sessions: table({
+    threadId: v.id("threads"),
+    turnId: v.id("turns"),
+    sessionId: t.string(),
+    sessionHome: t.string().optional(),
+  }).unique((f) => [f.threadId]).runner(),
+
+  deviceModels: table({
     member: v.string(),
     device: v.string(),
     agentId: v.string(),
     model: v.string(),
-  }).index("by_agent", ["member", "device", "agentId"]),
+  }).index("by_agent", (f) => [f.member, f.device, f.agentId]).server(),
 
-  tasks: defineTable({
+  tasks: table({
     owner: v.string(),
     parentThreadId: v.string(),
     parentTurnId: v.id("turns"),
@@ -123,9 +146,14 @@ export default defineSchema({
     childTurnId: v.optional(v.id("turns")),
     agent: who,
     model: v.optional(v.string()),
+    /** The model as the agent names it for people ("6.3 Astra"), once the child thread is attached. */
+    modelName: v.optional(v.string()),
+    /** The task's one-line title, the prompt's first line; the parent reply's Delegated row shows it. */
+    title: v.optional(v.string()),
     access,
     workspace: taskWorkspace,
-    folder: v.string(),
+    // Legacy workspace rows only. New tasks resolve a Runner binding from Chat.
+    folder: v.optional(v.string()),
     branch: v.optional(v.string()),
     depth: v.number(),
     state: taskState,
@@ -134,9 +162,9 @@ export default defineSchema({
     usage: v.optional(usage),
     createdAt: v.number(),
     finishedAt: v.optional(v.number()),
-  }).index("by_parent", ["parentTurnId"])
-    .index("by_child", ["childThreadId"])
-    .index("by_state", ["state"]),
+  }).index("by_parent", (f) => [f.parentTurnId])
+    .index("by_child", (f) => [f.childThreadId])
+    .index("by_state", (f) => [f.state]).server(),
 
   /**
    * The thread's agent, model, level, speed, mode and permission level. They belong
@@ -144,18 +172,18 @@ export default defineSchema({
    * records what it used. Written when a picker changes and when a turn begins
    * (that is how a new thread's first Send stores them).
    */
-  choices: defineTable({
+  choices: table({
     threadId: v.string(),
     ...choiceFields,
     updatedAt: v.number(),
-  }).index("by_threadId", ["threadId"]),
+  }).index("by_threadId", (f) => [f.threadId]).server(),
 
   /**
    * One agent turn in a chat thread: the person's message, the reply `ai`
    * writes into chat, who sent it and what answered. Ids of chat's rows are
    * stored as strings because they belong to another plugin.
    */
-  turns: defineTable({
+  turns: table({
     threadId: v.string(),
     /** The message that began the turn. */
     messageId: v.string(),
@@ -201,10 +229,24 @@ export default defineSchema({
     error: v.optional(v.string()),
     /** What the turn cost, as the agent last reported it. */
     usage: v.optional(usage),
-    /** The reply's text as `ai` wrote it into chat (cut at 256 KB); chat's reply is the one windows read. */
+    /** Bound once to the producing Runner's row. Not exposed by turns:replies. */
+    outputId: v.optional(v.id("output")),
+    outputVersion: v.optional(v.number()),
+    progressId: v.optional(v.id("progress")),
+    progressVersion: v.optional(v.number()),
+    /** The last accepted reply; committed to the chat transcript when the turn ends. */
     text: v.optional(v.string()),
     /** The agent's thinking so far (cut at 256 KB), shown folded and read only when opened. */
     thinking: v.optional(v.string()),
+    /**
+     * Roughly how long the agent thought, summed over its thinking stretches
+     * as the reports arrived: the settled line's "Thought 14s".
+     */
+    thinkingMs: v.optional(v.number()),
+    /** When the last thinking report arrived, so the next report can add the stretch since. */
+    thinkingAt: v.optional(v.number()),
+    /** What the agent reported last, thinking or reply text: the live head says "Thinking" or "Writing". */
+    lastOutput: v.optional(v.union(v.literal("thinking"), v.literal("text"))),
     /** How many tool steps the turn took: the actions line's count. */
     actions: v.optional(v.number()),
     /** The latest step still running, while there is one. */
@@ -222,19 +264,19 @@ export default defineSchema({
     startedAt: v.number(),
     finishedAt: v.optional(v.number()),
   })
-    .index("by_threadId_startedAt", ["threadId", "startedAt"])
-    .index("by_threadId_state", ["threadId", "state"])
-    .index("by_threadId_state_startedAt", ["threadId", "state", "startedAt"])
-    .index("by_state", ["state"])
-    .index("by_messageId", ["messageId"])
-    .index("by_replyId", ["replyId"]),
+    .index("by_threadId_startedAt", (f) => [f.threadId, f.startedAt])
+    .index("by_threadId_state", (f) => [f.threadId, f.state])
+    .index("by_threadId_state_startedAt", (f) => [f.threadId, f.state, f.startedAt])
+    .index("by_state", (f) => [f.state])
+    .index("by_messageId", (f) => [f.messageId])
+    .index("by_replyId", (f) => [f.replyId]).server(),
 
   /**
    * One step of a turn (a tool call) or one helper agent, in the order the
    * agent began them. The agent's later reports for the same `key` update the
    * row in place. Drawn under the reply's actions line and as helper rows.
    */
-  steps: defineTable({
+  steps: table({
     turnId: v.id("turns"),
     /** Position in the turn, from 0. */
     n: v.number(),
@@ -254,19 +296,19 @@ export default defineSchema({
     startedAt: v.number(),
     finishedAt: v.optional(v.number()),
   })
-    .index("by_turnId_n", ["turnId", "n"])
-    .index("by_turnId_type_n", ["turnId", "type", "n"])
-    .index("by_turnId_key", ["turnId", "key"]),
+    .index("by_turnId_n", (f) => [f.turnId, f.n])
+    .index("by_turnId_type_n", (f) => [f.turnId, f.type, f.n])
+    .index("by_turnId_key", (f) => [f.turnId, f.key]).server(),
   /**
    * The last sign of life for a running or waiting turn, sent by the sender's
    * Runner every few seconds (liveness.ts). Kept apart from the turn so a
    * sign does not rewrite the turn's row or wake the windows that read it.
    */
-  signs: defineTable({ turnId: v.id("turns"), at: v.number() }).index("by_turnId", ["turnId"]),
+  signs: table({ turnId: v.id("turns"), at: v.number() }).index("by_turnId", (f) => [f.turnId]).server(),
   /**
    * One row: when the server last looked for silent turns, and since when it
    * has been looking without a break. Silence counts only from `since`, so a
    * server that was down or stalled gives every app the full limit again.
    */
-  sweeps: defineTable({ at: v.number(), since: v.number() }),
+  sweeps: table({ at: v.number(), since: v.number() }).server(),
 });

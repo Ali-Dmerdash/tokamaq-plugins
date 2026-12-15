@@ -2,7 +2,7 @@ import { Show, createSignal, onCleanup } from "solid-js";
 import { isFailure, type Id } from "@tokamaq/sdk";
 import { useClient } from "@tokamaq/sdk/client";
 import { Button, Dialog, Input } from "@tokamaq/ui";
-import { projectFolderPicker, runnerFailureMessage } from "plugin:chat/client";
+import { projectFolderPicker, resolveFolder, runnerFailureMessage } from "plugin:chat/client";
 import { api } from "../../server/_generated/api";
 import { onRunner, runnerMissing, watchRunnerFocus } from "../lib/runner";
 
@@ -54,6 +54,7 @@ export function WorktreeRecovery(props: { threadId: Id<"threads"> }) {
         : await client.action(api.worktrees.locate, { ...args, path: folder! });
       if (isFailure(result))
         throw new Error(runnerFailureMessage(result.kind, "Code", "The Runner couldn’t recover this worktree."));
+      await resolveFolder(client, props.threadId);
       setDialog(undefined);
       setUnavailable(undefined);
       void refresh();

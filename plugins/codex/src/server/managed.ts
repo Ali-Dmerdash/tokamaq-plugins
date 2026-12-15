@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import * as crypto from "node:crypto";
-import { action, isFailure, TIMED_OUT, v, within, type CallerActionContext, type Failure } from "@tokamaq/sdk";
+import { runner, isFailure, TIMED_OUT, v, within, type CallerActionContext, type Failure } from "@tokamaq/sdk";
 import { api as aiApi } from "plugin:ai/server";
 import { DISCOVERY_MS, probe, StartFailure, type DiscoveryLaunch } from "./agent-start";
 import {
@@ -85,8 +85,7 @@ export async function applyCodexClient(ctx: CallerActionContext, client: "own" |
   return unwrap(await ctx.use(aiApi).managedSetClient({ agentId: "codex", client, onlyIfMissing }));
 }
 
-export const setClient = action({
-  on: "caller",
+export const setClient = runner.action({
   args: { client: v.union(v.literal("own"), v.literal("managed")), onlyIfMissing: v.optional(v.boolean()) },
   handler: (ctx, { client, onlyIfMissing }) => applyCodexClient(ctx, client, onlyIfMissing),
 });
@@ -97,8 +96,7 @@ export async function readCodexSignInStatus(ctx: CallerActionContext): Promise<L
   return logins.get(home) ?? null;
 }
 
-export const managedSignInStatus = action({
-  on: "caller",
+export const managedSignInStatus = runner.action({
   args: {},
   handler: (ctx): Promise<LoginState | null> => readCodexSignInStatus(ctx),
 });
@@ -150,8 +148,7 @@ export async function startCodexSignIn(ctx: CallerActionContext, deviceAuth = de
   }
 }
 
-export const signInManaged = action({
-  on: "caller",
+export const signInManaged = runner.action({
   description: "Sign in with a device code by default. Set deviceAuth to false for browser sign-in, which interrupts any other Codex sign-in in progress on this computer.",
   args: { deviceAuth: v.optional(v.boolean()) },
   handler: (ctx, { deviceAuth = defaultDeviceAuth }): Promise<LoginState> => startCodexSignIn(ctx, deviceAuth),

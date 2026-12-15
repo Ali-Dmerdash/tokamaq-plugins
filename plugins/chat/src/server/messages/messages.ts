@@ -48,7 +48,10 @@ export const historyBefore = pluginOnly(
         if (!text) continue;
         const row = {
           role: message.role === "user" ? ("user" as const) : ("agent" as const),
-          name: message.author?.name ?? "",
+          // A delegated prompt was written by the parent agent on the person's behalf.
+          name: message.delegatedBy
+            ? `${message.delegatedBy.name} (delegated for ${message.author?.name ?? "the person"})`
+            : message.author?.name ?? "",
           text,
         };
         const bytes = jsonBytes(row) + 1;
@@ -160,6 +163,7 @@ export const prompt = pluginOnly(
             authorId: message.author?.id ?? "",
             text: textOf(message),
             status: message.status,
+            ...(message.delegatedBy && { delegatedBy: message.delegatedBy }),
           }
         : null;
     },

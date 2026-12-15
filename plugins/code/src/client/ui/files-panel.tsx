@@ -1,10 +1,11 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { createApi, isFailure, type FunctionReference, type Id } from "@tokamaq/sdk";
-import { useClient } from "@tokamaq/sdk/client";
+import { isFailure, type Id } from "@tokamaq/sdk";
+import { useAction, useClient, useMutation } from "@tokamaq/sdk/client";
 import { Button, Chip, Icon, ScrollArea, icons } from "@tokamaq/ui";
 import {
   InlineCommentBox,
+  messageApi,
   announceSent,
   formatQuoteComment,
   resolveFolder,
@@ -13,9 +14,6 @@ import {
 } from "plugin:chat/client";
 import { api } from "../../server/_generated/api";
 
-const chatApi = createApi<{
-  messages: { post: FunctionReference<"mutation", { threadId: Id<"threads">; text: string }, Id<"messages">> };
-}>("chat");
 import type { FileEntry, ReadFileResult, RepoTree } from "../../server/files";
 import { review } from "../lib/changes";
 import { openFileInPanel, rememberTrees, selectedFile } from "../lib/files-state";
@@ -86,6 +84,15 @@ function buildTree(files: readonly FileEntry[]): TreeNode[] {
  */
 export function FilesPanel(props: { readonly threadId: Id<"threads"> }): JSX.Element {
   const client = useClient();
+  const readTree = useAction(api.files.tree);
+  const readFile = useAction(api.files.read);
+  const changedLines = useAction(api.files.changedLines);
+  const postMessage = useMutation(messageApi.post);
+  const [epoch, setEpoch] = createSignal(client.cacheEpoch, { ownedWrite: true });
+  onCleanup(client.onCacheReset(() => {
+    selectedFile.set(undefined);
+    setEpoch(client.cacheEpoch);
+  }));
   const [repos, setRepos] = createSignal<RepoTree[]>([]);
   const [loadingTree, setLoadingTree] = createSignal(true);
   const [query, setQuery] = createSignal("");
@@ -103,31 +110,45 @@ export function FilesPanel(props: { readonly threadId: Id<"threads"> }): JSX.Ele
     (draft) => setCommentDraft(draft),
   );
 
-  async function loadTree() {
+  let treeRequest: AbortController | undefined;
+
+  async function loadTree(refresh = false) {
+    treeRequest?.abort();
+    const request = treeRequest = new AbortController();
+    const threadId = props.threadId;
+    const generation = client.cacheEpoch;
+    const current = () => !request.signal.aborted && threadId === props.threadId && generation === client.cacheEpoch;
     setLoadingTree(true);
     try {
-      const result = await client.action(api.files.tree, { threadId: props.threadId });
-      if (isFailure(result)) return;
+      const result = await readTree({ threadId }, { signal: request.signal });
+      if (!current()) return;
+      if (isFailure(result)) throw new Error("Could not load this folder.");
       setRepos(result.repos);
-      rememberTrees(props.threadId, result.repos);
-
-      const current = selectedFile();
-      if (!current || current.threadId !== props.threadId) {
-        const firstRepo = result.repos.find((r) => r.files.length > 0);
-        const firstFile = firstRepo?.files.find((f) => f.modified) ?? firstRepo?.files[0];
-        if (firstRepo && firstFile) {
-          openFileInPanel({ threadId: props.threadId, repoPath: firstRepo.path, filePath: firstFile.path });
-        }
+      rememberTrees(client, threadId, result.repos);
+      const target = selectedFile();
+      if (target?.threadId === threadId && result.repos.some((repo) =>
+        repo.path === target.repoPath && repo.files.some((file) => file.path === target.filePath))) {
+        // Explicit refresh also refreshes the selected file.
+        if (refresh) selectedFile.set({ ...target });
+        return;
       }
+      const repo = result.repos.find((r) => r.files.length > 0);
+      const file = repo?.files.find((f) => f.modified) ?? repo?.files[0];
+      if (repo && file) openFileInPanel({ threadId, repoPath: repo.path, filePath: file.path });
+      else selectedFile.set(undefined);
+    } catch (error) {
+      if (current()) setFileError(error instanceof Error ? error.message : "Could not load this folder.");
     } finally {
-      setLoadingTree(false);
+      if (current()) setLoadingTree(false);
     }
   }
 
   createEffect(
-    () => props.threadId,
+    () => [props.threadId, epoch()] as const,
     () => {
+      setRepos([]);
       void loadTree();
+      return () => treeRequest?.abort();
     },
   );
 
@@ -137,43 +158,31 @@ export function FilesPanel(props: { readonly threadId: Id<"threads"> }): JSX.Ele
   };
 
   createEffect(
-    () => {
-      const target = activeTarget();
-      return target ? `${target.repoPath}\n${target.filePath}` : undefined;
-    },
-    (key) => {
+    () => [activeTarget(), epoch()] as const,
+    ([target, generation]) => {
       setCommentDraft(undefined);
       setFileError(undefined);
-      if (!key) {
-        setFileData(null);
-        return;
-      }
-      const [repoPath, filePath] = key.split("\n") as [string, string];
-      let live = true;
-      setLoadingFile(true);
-      void client
-        .action(api.files.read, { threadId: props.threadId, repoPath, filePath })
-        .then((res) => {
-          if (!live) return;
-          if (isFailure(res)) {
-            setFileError("Could not read this file.");
-            setFileData(null);
-            return;
-          }
-          setFileData(res);
-          void ensureGrammar(client, res.language);
-        })
-        .catch((err) => {
-          if (!live) return;
-          setFileError(err instanceof Error ? err.message : "Could not read this file.");
-          setFileData(null);
-        })
-        .finally(() => {
-          if (live) setLoadingFile(false);
-        });
-      return () => {
-        live = false;
-      };
+      setFileData(null);
+      setLoadingFile(!!target);
+      if (!target) return;
+      const request = new AbortController();
+      const current = () => !request.signal.aborted && generation === client.cacheEpoch;
+      void readFile(target, { signal: request.signal }).then((res) => {
+        if (!current()) return;
+        if (isFailure(res)) throw new Error("Could not read this file.");
+        setFileData(res);
+        if (res.binary) return;
+        void ensureGrammar(client, res.language);
+        // Keep the text visible even if the repository or Git is slow.
+        void changedLines(target, { signal: request.signal }).then((lines) => {
+          if (current() && !isFailure(lines) && lines.length) setFileData({ ...res, changedLines: lines });
+        }).catch(() => {});
+      }).catch((error) => {
+        if (current()) setFileError(error instanceof Error ? error.message : "Could not read this file.");
+      }).finally(() => {
+        if (current()) setLoadingFile(false);
+      });
+      return () => request.abort();
     },
   );
 
@@ -215,7 +224,7 @@ export function FilesPanel(props: { readonly threadId: Id<"threads"> }): JSX.Ele
       const source = `${file.repoName}/${file.filePath}`;
       const text = formatQuoteComment({ source, quote: draft.quote, comment });
       if (!(await submitDraft({ threadId: props.threadId, text, intent: "steer" }))) {
-        const messageId = await client.mutation(chatApi.messages.post, { threadId: props.threadId, text });
+        const messageId = await postMessage({ threadId: props.threadId, text });
         const folder = await resolveFolder(client, props.threadId);
         announceSent({ threadId: props.threadId, messageId, text, folder, first: false });
       }
@@ -292,7 +301,7 @@ export function FilesPanel(props: { readonly threadId: Id<"threads"> }): JSX.Ele
           </Show>
         </div>
         <div class="flex items-center gap-1">
-          <Button variant="ghost" size="sm" icon={REFRESH_ICON} label="Refresh files" onClick={() => void loadTree()} />
+          <Button variant="ghost" size="sm" icon={REFRESH_ICON} label="Refresh files" onClick={() => void loadTree(true)} />
           <Button variant="ghost" size="sm" icon={icons.close} label="Close panel" onClick={() => review.set(undefined)} />
         </div>
       </header>

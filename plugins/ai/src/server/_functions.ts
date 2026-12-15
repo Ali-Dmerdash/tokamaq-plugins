@@ -1,16 +1,22 @@
-import { createFunctions, type DatabaseReader, type Doc, type ModelFromSchema } from "@tokamaq/sdk";
-import { ACTIVE, ENDED } from "../shared/turn-shared";
+import { createServer, type AuthContext, type DatabaseReader, type Doc, type ModelForPlacement } from "@tokamaq/sdk";
+import { ACTIVE, ENDED, isSendersDevice } from "../shared/turn-shared";
 import schema from "./schema";
 
-export const { query, mutation, internalQuery, internalMutation } = createFunctions(schema);
-export type Model = ModelFromSchema<typeof schema>;
+export const { query, mutation, internalQuery, internalMutation } = createServer(schema);
+export type Model = ModelForPlacement<typeof schema, "server">;
+type RunnerModel = ModelForPlacement<typeof schema, "runner">;
+export type Output = Doc<RunnerModel, "output"> | Doc<RunnerModel, "progress">;
 export type Turn = Doc<Model, "turns">;
 /**
  * A turn as windows and local code see it: without chat's reply capability or
  * the question's token, and without its long texts (the reply is chat's
  * message; thinking is read when opened).
  */
-export type TurnView = Omit<Turn, "replyToken" | "questionToken" | "text" | "thinking" | "sessionHome"> & {
+export type TurnView = Omit<
+  Turn,
+  "replyToken" | "questionToken" | "mcpTicketHash" | "text" | "thinking" | "thinkingAt" | "sessionHome"
+  | "outputId" | "outputVersion" | "progressId" | "progressVersion"
+> & {
   hasThinking: boolean;
 };
 
@@ -52,10 +58,23 @@ export async function lastEndedTurnOf(db: DatabaseReader<Model>, threadId: strin
 export function view({
   replyToken: _reply,
   questionToken: _question,
+  mcpTicketHash: _mcpTicket,
+  question,
+  sessionId,
   text: _text,
   thinking,
+  thinkingAt: _thinkingAt,
   sessionHome: _sessionHome,
+  outputId: _outputId,
+  outputVersion: _outputVersion,
+  progressId: _progressId,
+  progressVersion: _progressVersion,
   ...turn
-}: Turn): TurnView {
-  return { ...turn, hasThinking: Boolean(thinking) };
+}: Turn, auth: AuthContext): TurnView {
+  const sender = isSendersDevice(turn, auth);
+  return {
+    ...turn, hasThinking: Boolean(thinking),
+    ...(sender && question && { question }),
+    ...(sender && sessionId && { sessionId }),
+  };
 }

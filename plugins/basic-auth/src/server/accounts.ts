@@ -1,14 +1,14 @@
-import { createFunctions, fail, onMember, v, type ModelFromSchema, type QueryContext } from "@tokamaq/sdk";
+import { createServer, fail, onMember, v, type ModelForPlacement, type QueryContext } from "@tokamaq/sdk";
 import * as auth from "plugin:auth/contracts";
 import { internal } from "./_generated/internal";
 import schema from "./schema";
 import { MAX_PASSWORD_LENGTH, normalize } from "./credentials";
 
-const { internalAction, internalMutation, internalQuery } = createFunctions(schema);
+const { internalAction, internalMutation, internalQuery } = createServer(schema);
 
 const ownerAccount = "owner";
 
-async function byLogin({ db }: Pick<QueryContext<ModelFromSchema<typeof schema>>, "db">, login: string) {
+async function byLogin({ db }: Pick<QueryContext<ModelForPlacement<typeof schema, "server">>, "db">, login: string) {
   // Usernames cannot contain @, so it unambiguously selects the email index.
   return login.includes("@")
     ? db

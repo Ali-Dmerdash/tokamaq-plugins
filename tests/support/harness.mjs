@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { functionName, TokamaqClient, WebSocketTransport } from "../../node_modules/@tokamaq/sdk/src/index.ts";
 import { LocalFunctions } from "../../node_modules/@tokamaq/runtime/js/local.ts";
+import { runnerDatabase } from "../../node_modules/@tokamaq/runtime/js/runner.ts";
 import { testBuilder, testModules, testServerConfig, testTemp } from "./paths.mjs";
 import { bunPath } from "./local.mjs";
 import { cleanScratch } from "./scratch.mjs";
@@ -136,7 +137,7 @@ class AgentWindow extends TokamaqClient {
 /** A window on `address` with device key `token`; with `launch`, also a local part. */
 export async function connect(
   address,
-  { token, launch, cleanup, onClose = /** @type {((event: CloseEvent) => void) | undefined} */ (undefined) },
+  { token, launch, cleanup, endpoint, observeWorkspace, onClose = /** @type {((event: CloseEvent) => void) | undefined} */ (undefined) },
 ) {
   const socket = new WebSocket(address, token ? ["tokamaq", `tokamaq.bearer.${token}`] : undefined);
   await within(
@@ -147,11 +148,17 @@ export async function connect(
     "WebSocket connection",
   );
   if (onClose) socket.addEventListener("close", onClose, { once: true });
+  if (observeWorkspace) {
+    // Observe only the workspace connection, never the loopback Runner's worker/DB sockets.
+    const send = socket.send.bind(socket);
+    socket.send = (text) => { observeWorkspace(text); return send(text); };
+  }
   const transport = new WebSocketTransport(socket);
   cleanup.push(() => transport.close());
   if (!launch) return new AgentWindow(transport);
   const url = new URL(address);
-  const part = new LocalFunctions(transport, launch, url.origin + url.pathname);
+  const part = new LocalFunctions(transport, launch, url.origin + url.pathname, undefined,
+    endpoint ? runnerDatabase(async () => endpoint) : launch.openDatabase);
   cleanup.push(() => part.close());
   socket.addEventListener("close", ({ code }) => {
     if (code === 4001) void part.close();

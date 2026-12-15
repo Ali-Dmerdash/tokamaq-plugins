@@ -1,4 +1,4 @@
-import { isDesktopWindow, runnerFailureMessage } from "../lib/runner-failure";
+import { runnerFailureMessage } from "../lib/runner-failure";
 import { For, Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isFailure } from "@tokamaq/sdk";
@@ -50,7 +50,7 @@ function FolderPicker(props: EmptyProps): JSX.Element {
   const picked = (path: string) => props.folder.kind === "chosen" && props.folder.path === path;
   const valid = () => isFullPath(typed());
   // On the Runner a caller action expands `~` and checks the folder exists;
-  // a plain browser stores the path as typed.
+  // a browser without a Runner cannot attach a local folder.
   function select(folder: Folder) {
     setProblem(undefined);
     props.onFolder(folder);
@@ -62,9 +62,7 @@ function FolderPicker(props: EmptyProps): JSX.Element {
     }
     setProblem(undefined);
     try {
-      const checked = await client.action(api.folders.check, { path });
-      const result = isFailure(checked) && checked.kind === "noMachine" && !isDesktopWindow()
-        ? path.trim() : checked;
+      const result = await client.action(api.folders.check, { path });
       if (isFailure(result)) {
         setProblem(
           result.kind === "NotAFolder"

@@ -41,6 +41,29 @@ test("worktree inspection does not report that a folder is non-Git when Git is u
   await expect(inspectFolder(cannotRun, tmpdir())).rejects.toThrow("git unavailable");
 });
 
+test("a non-Git folder on a mounted disk can start a turn, but damaged metadata is refused", async () => {
+  const root = await mkdtemp(join(tmpdir(), "worktree-mounted-"));
+  const mounted = {
+    ...ctx,
+    proc: () => ({
+      stdout: [],
+      stderr: [
+        "fatal: not a git repository (or any parent up to mount point /Volumes)",
+        "Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).",
+      ],
+      exited: Promise.resolve(128),
+      closeInput() {},
+    }),
+  } as unknown as CallerActionContext;
+  try {
+    expect(await inspectFolder(mounted, root)).toBeNull();
+    await mkdir(join(root, ".git"));
+    await expect(inspectFolder(mounted, root)).rejects.toThrow("Git metadata exists");
+  } finally {
+    await clear(root);
+  }
+});
+
 test("a broken Git directory is not a confirmed plain folder", async () => {
   const root = await mkdtemp(join(tmpdir(), "worktree-damaged-"));
   try {

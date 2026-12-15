@@ -14,6 +14,7 @@ const suites: Record<string, Suite> = {
   "chat-threads": { kind: "server", script: "tests/server/chat-threads-driver.mjs", mode: "run" },
   "mcp-turns": { kind: "server", script: "tests/server/mcp-turns-driver.mjs", mode: "run" },
   "ai-turns": { kind: "server", script: "tests/server/ai-turns-driver.mjs", mode: "run" },
+  "ai-launch": { kind: "server", script: "tests/runner/ai-launch.mjs", mode: "runner" },
   "ai-tasks": { kind: "server", script: "tests/server/ai-tasks-driver.mjs", mode: "run" },
   "ai-threads": { kind: "server", script: "tests/server/ai-threads-driver.mjs", mode: "run" },
   "ai-liveness": { kind: "server", script: "tests/server/ai-liveness-driver.mjs", mode: "run" },

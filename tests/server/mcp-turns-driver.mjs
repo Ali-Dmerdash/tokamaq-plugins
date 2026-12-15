@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { cp, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createApi } from "../../node_modules/@tokamaq/sdk/src/index.ts";
 import { toCatalog } from "../../plugins/mcp/src/server/catalog.ts";
 import { excludedFunction } from "../../plugins/mcp/src/server/excluded-functions.ts";
 import { signedIn } from "./signed-in.mjs";
@@ -10,9 +9,6 @@ import { until } from "./code-sync-support.mjs";
 import { redact } from "../runner/solo/tool-activity.mjs";
 import { fixtures, rpc } from "../support/mcp-fixtures.mjs";
 
-const mcp = createApi("mcp");
-const chat = createApi("chat");
-const ai = createApi("ai");
 const root = process.env.TOKAMAQ_TEST_TEMP;
 const fixture = fixtures();
 const h = await signedIn({
@@ -24,6 +20,11 @@ const h = await signedIn({
     ]) await cp(new URL("./fixtures/" + file, import.meta.url), join(sources, plugin, "src/server", target));
   },
 });
+const { chat } = h.api;
+// Exercise the direct Runner path, including private calls nested under the
+// public action. Unplaced createApi(id) references use the legacy Server path.
+const { api: ai } = await import(join(h.scratch, "sources/ai/src/server/_generated/api.ts"));
+const { api: mcp } = await import(join(h.scratch, "sources/mcp/src/server/_generated/api.ts"));
 const bridge = ai["test-mcp-client"];
 const folders = join(root, "mcp-project");
 let app;
@@ -38,11 +39,11 @@ async function configure(window) {
 }
 
 async function begin(window, text, { allowUnavailable = false } = {}) {
-  const thread = await window.mutation(chat.threads.start, { text, folder: { kind: "chosen", path: folders } });
+  const thread = await window.action(chat.folders.startLocal, { text, path: folders });
   const { threadId, messageId } = thread;
-  const { turnId } = await beginTurn(window, { threadId, messageId, folder: folders });
+  const { turnId } = await beginTurn(window, { threadId, messageId });
   const turn = { threadId, turnId };
-  const opened = await window.action(bridge.open, { ...turn, folder: folders });
+  const opened = await window.action(bridge.open, turn);
   if (!allowUnavailable) assert.ok(opened.session, JSON.stringify(opened));
   return {
     thread, turn, capture: opened.session, notice: opened.notice,
@@ -52,7 +53,7 @@ async function begin(window, text, { allowUnavailable = false } = {}) {
       return final;
     },
     hold() {
-      const pending = window.action(bridge.hold, { threadId, id: opened.id });
+      const pending = window.action(bridge.hold, { threadId, id: opened.id, folder: folders });
       void pending.catch(() => {});
       return pending;
     },
@@ -246,8 +247,8 @@ try {
   await live.finish("stopped");
   console.log("ok     plugin reload invalidates the caller grant without a Runner restart");
 
-  const grantThread = await app.client.mutation(chat.threads.start, {
-    text: "MCP grant limit", folder: { kind: "chosen", path: folders },
+  const grantThread = await app.client.action(chat.folders.startLocal, {
+    text: "MCP grant limit", path: folders,
   });
   assert.ok((await app.client.action(mcp["session-probe"].fullGrants, { threadId: grantThread.threadId })) >= 60);
   const fallback = await begin(app.client, "MCP unavailable", { allowUnavailable: true });

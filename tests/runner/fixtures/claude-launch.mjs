@@ -1,0 +1,61 @@
+#!/usr/bin/env bun
+// Only the Claude CLI is synthetic. Require a real private MCP config to
+// distinguish a successful launch from the agent's optional fallback.
+import { createInterface } from "node:readline";
+import { appendFileSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+
+// Keep the actual build + load inside the agent's process tree. Only this
+// disposable Runner is discoverable, even if another desktop is open.
+async function postcard() {
+  const { directory, http, loader, server } = await Bun.file(join(import.meta.dirname, "tools.json")).json();
+  async function command(argv) {
+    const child = Bun.spawn(argv, {
+      env: { ...process.env, TOKAMAQ_SERVER_DIR: directory },
+      stdin: "ignore", stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(40000),
+    });
+    const [exit, stdout, stderr] = await Promise.all([
+      child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+    ]);
+    assert.equal(exit, 0, stderr);
+    return { stdout, stderr };
+  }
+  await command([server, "plugin", "create", "postcard"]);
+  for (const version of [1, 2]) {
+    await writeFile("postcard/src/server/hello.ts",
+      'import { server } from "@tokamaq/sdk";\nexport const ping = server.query({ handler: () => ' + version + ' });\n');
+    const { stdout, stderr } = await command([process.execPath, loader, "load", "postcard"]);
+    assert.ok(stderr.includes("Runner: " + http + " (" + directory + ")"));
+    const revision = stdout.trim().match(/loaded postcard (\S+)$/)?.[1];
+    assert.ok(revision);
+    appendFileSync("revisions.txt", revision + "\n");
+    send({ type: "assistant", message: { id: "version" + version, content: [{ type: "text", text: " v" + version }] } });
+  }
+}
+
+const args = process.argv.slice(2);
+const send = (frame) => console.log(JSON.stringify(frame));
+if (args[0] === "--version") console.log("2.1.400");
+else if (args[0] === "auth" && args[1] === "status") send({ loggedIn: true });
+else {
+  for await (const line of createInterface({ input: process.stdin })) {
+    const request = JSON.parse(line);
+    if (request.type === "control_request" && request.request.subtype === "initialize") {
+      send({ type: "control_response", response: {
+        request_id: request.request_id, subtype: "success",
+        response: { models: [{ value: "fixture", displayName: "Fixture" }] },
+      } });
+    } else if (request.type === "user") {
+      appendFileSync("turns.txt", "started\n");
+      const index = args.indexOf("--mcp-config");
+      const privateConfig = index !== -1 && (statSync(args[index + 1]).mode & 0o077) === 0;
+      const text = privateConfig ? "ready with MCP" : "missing MCP";
+      send({ type: "assistant", message: { id: "reply", content: [{ type: "text", text }] } });
+      if (request.message.content === "load postcard") await postcard();
+      send({ type: "result", subtype: "success", session_id: "private-fixture", result: text });
+      break;
+    }
+  }
+}

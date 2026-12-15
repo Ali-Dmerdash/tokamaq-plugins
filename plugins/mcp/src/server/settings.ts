@@ -1,10 +1,10 @@
-import { v, type MutationContext, type QueryContext, type ModelFromSchema } from "@tokamaq/sdk";
+import { v, type MutationContext, type QueryContext, type ModelForPlacement } from "@tokamaq/sdk";
 import { enabledTools, toCatalog } from "./catalog";
 import { publicFunctions } from "./core";
 import { internalMutation, internalQuery, mutation, query } from "./functions";
 import type schema from "./schema";
 
-type Model = ModelFromSchema<typeof schema>;
+type Model = ModelForPlacement<typeof schema, "server">;
 
 const mcpRuleName = "*";
 

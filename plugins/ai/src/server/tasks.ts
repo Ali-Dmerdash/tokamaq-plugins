@@ -1,4 +1,4 @@
-import { action, isFailure, v, type CallerActionContext, type Id } from "@tokamaq/sdk";
+import { runner, isFailure, v, type ArgsOf, type CallerActionContext, type Id } from "@tokamaq/sdk";
 import { api as chat } from "plugin:chat/server";
 import { offered } from "../shared/offered";
 import { setupReason } from "../shared/turn-shared";
@@ -6,12 +6,23 @@ import { api } from "./_generated/api";
 import { internal } from "./_generated/internal";
 import { taskWorkspace } from "./schema";
 import type { Task } from "./task-data";
-import { promptRefusal, taskIsOpen, TASK_WAIT_MS, workspaceRefusal, taskWait } from "./task-limits";
+import { delegator, promptRefusal, taskIsOpen, taskTitle, TASK_WAIT_MS, workspaceRefusal, taskWait } from "./task-limits";
 
 import { code } from "./task-code";
 
-function result(task: Task) {
-  const { _id: taskId, childThreadId, state, summary, error, folder, branch } = task;
+type ChatThreadId = ArgsOf<typeof chat.resolveFolder>["threadId"];
+
+/** Task results are local tool replies. A missing binding must not hide a
+ * completed result or send an old workspace path back to a different device. */
+async function localFolder(ctx: CallerActionContext, task: Task) {
+  if (!task.childThreadId) return "";
+  const folder = await ctx.runAction(chat.resolveFolder, { threadId: task.childThreadId as ChatThreadId }).catch(() => null);
+  return typeof folder === "string" ? folder : "";
+}
+
+async function result(ctx: CallerActionContext, task: Task) {
+  const { _id: taskId, childThreadId, state, summary, error, branch } = task;
+  const folder = await localFolder(ctx, task);
   return { taskId, state, folder, ...(childThreadId && { childThreadId }), ...(summary && { summary }),
     ...(error && { error }), ...(branch && { branch }) };
 }
@@ -25,13 +36,12 @@ async function waitForTask(ctx: CallerActionContext, taskId: Id<"tasks">, waitMs
   for (;;) {
     const current = await ctx.runQuery(internal["task-data"].readOwned, { taskId });
     if ("error" in current) return refused(current.error);
-    if (!taskIsOpen(current.task) || ctx.signal.aborted || Date.now() >= deadline) return result(current.task);
+    if (!taskIsOpen(current.task) || ctx.signal.aborted || Date.now() >= deadline) return result(ctx, current.task);
     await new Promise<void>((resolve) => setTimeout(resolve, Math.min(250, deadline - Date.now())));
   }
 }
 
-export const capabilities = action({
-  on: "caller",
+export const capabilities = runner.action({
   description: "List the agents and models available to delegate to in this thread right now, plus any currently running delegated tasks.",
   args: {},
   async handler(ctx) {
@@ -57,20 +67,19 @@ export const capabilities = action({
           ...(entry.info.speeds.length ? { speeds: entry.info.speeds } : {}),
         };
       }),
-      runningTasks: running.map((task) => ({
+      runningTasks: await Promise.all(running.map(async (task) => ({
         taskId: task._id,
         agent: task.agent,
         ...(task.model ? { model: task.model } : {}),
         state: task.state,
-        folder: task.folder,
+        folder: await localFolder(ctx, task),
         ...(task.branch ? { branch: task.branch } : {}),
-      })),
+      }))),
     };
   },
 });
 
-export const delegate = action({
-  on: "caller",
+export const delegate = runner.action({
   description: "Start a child agent on a task. Wait for any results you need: when your turn ends, unfinished children stop.",
   args: {
     agent: v.string(), model: v.optional(v.string()), prompt: v.string(),
@@ -101,7 +110,9 @@ export const delegate = action({
     let repo: object | null = null;
     if (input.workspace !== "shared") {
       try {
-        const inspected = await ctx.runAction(code.worktrees.inspect, { folder: parent.folder });
+        const folder = await ctx.runAction(chat.resolveFolder, { threadId: parent.threadId as string as ChatThreadId });
+        if (!folder || isFailure(folder)) return refused("The parent thread has no folder on this device.");
+        const inspected = await ctx.runAction(code.worktrees.inspect, { folder });
         if (isFailure(inspected)) return refused(`The Code plugin could not inspect the parent folder: ${inspected.data.reason}`);
         repo = inspected;
       } catch {
@@ -114,21 +125,21 @@ export const delegate = action({
     const model = selected.model?.id ?? "default";
     const childAgent = { id: provider.id, name: provider.name };
     const reservation = await ctx.runMutation(internal["task-data"].reserve, {
-      parentTurnId: parent.turnId, agent: childAgent, model, workspace,
+      parentTurnId: parent.turnId, agent: childAgent, model, workspace, title: taskTitle(input.prompt),
     });
     if ("error" in reservation) return refused(reservation.error);
     const taskId = reservation.taskId;
     const text = input.prompt;
+    const delegatedBy = delegator(parent);
     let task;
     try {
       const child = workspace === "worktree"
-        ? await ctx.runAction(code.worktrees.startTask, { text })
-        : { ...await ctx.runMutation(chat.startTask, { text, folder: { kind: "chosen", path: parent.folder } }),
-          folder: parent.folder };
+        ? await ctx.runAction(code.worktrees.startTask, { text, delegatedBy })
+        : await ctx.runAction(chat.startLocalTask, { text, delegatedBy });
       if (isFailure(child) || !child) throw new Error("The child's worktree could not be created.");
-      const { threadId: childThreadId, messageId, folder } = child;
+      const { threadId: childThreadId, messageId } = child;
       task = await ctx.runMutation(internal["task-data"].attach, {
-        taskId, childThreadId, messageId, folder,
+        taskId, childThreadId, messageId,
         ...("branch" in child && { branch: child.branch }),
         ...("warning" in child && child.warning && { error: "Couldn't create the child's worktree." }),
         agent: childAgent, access: parent.access, model,
@@ -142,23 +153,21 @@ export const delegate = action({
         taskId, error: "Couldn't create the child thread and its first turn.",
       });
     }
-    return input.wait === false || !taskIsOpen(task) ? result(task) : waitForTask(ctx, taskId, TASK_WAIT_MS);
+    return input.wait === false || !taskIsOpen(task) ? result(ctx, task) : waitForTask(ctx, taskId, TASK_WAIT_MS);
   },
 });
 
-export const status = action({
-  on: "caller",
+export const status = runner.action({
   description: "Read a task from your turn. Optionally wait up to four minutes for its result.",
   args: { taskId: v.id("tasks"), waitMs: v.optional(v.number()) },
   handler: (ctx, { taskId, waitMs = 0 }) => waitForTask(ctx, taskId, taskWait(waitMs)),
 });
 
-export const cancel = action({
-  on: "caller",
+export const cancel = runner.action({
   description: "Stop a child task started by your turn. Its thread and files are kept.",
   args: { taskId: v.id("tasks") },
   async handler(ctx, { taskId }) {
     const current = await ctx.runMutation(internal["task-data"].cancelOwned, { taskId });
-    return "error" in current ? refused(current.error) : result(current.task);
+    return "error" in current ? refused(current.error) : result(ctx, current.task);
   },
 });

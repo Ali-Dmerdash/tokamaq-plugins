@@ -3,7 +3,9 @@ import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { authCaller, createApi, isFailure } from "../../node_modules/@tokamaq/sdk/src/index.ts";
 import { signedIn } from "./signed-in.mjs";
-import { agent, begin, finish, installHookClient, prepare, replyToken } from "./turn-functions.mjs";
+import {
+  agent, begin, beginPublished, finish, installHookClient, installOutputClient, prepare, publish, replyToken,
+} from "./turn-functions.mjs";
 import { installMemberFolderProbe, folderProbe } from "./member-folder-probe.mjs";
 
 const probe = createApi("ai", ["probe:rows"]).probe;
@@ -16,20 +18,31 @@ console.log(
   "ai turns: reply streamed, reports stored, one writer, FIFO queue, ownership and Stop, sender's device only, no agent, thread deletion cleanup",
 );
 
+/** The Runner binds the directory. Only the fact of choosing one reaches Chat. */
+async function startChosen(client, chat, text, path) {
+  const result = await client.action(chat.folders.startLocal, { text, path });
+  assert.ok(!isFailure(result), JSON.stringify(result));
+  assert.equal(result.warning, undefined);
+  const args = { threadId: result.threadId };
+  assert.equal(await client.action(chat.folders.resolve, args), path);
+  const shared = await client.query(chat.threads.get, args);
+  assert.equal(shared.localFolder, "chosen");
+  assert.ok(!JSON.stringify(shared).includes(path));
+  return result;
+}
+
 /** The local server: the person is the owner. One window runs turns, another watches. */
 async function localServer(h) {
   const { ai, chat } = h.api;
-  const address = await h.serve("local");
-  const desk = await h.connect(address);
-  const other = await h.connect(address);
+  const { client: desk, window } = await h.privateRunner("local", {
+    env: { HOME: h.home, PATH: "/usr/bin:/bin", TOKAMAQ_OWNER_NAME: "Sam", TOKAMAQ_APP_DATA_DIR: join(h.scratch, "local-app") },
+  });
+  const other = await window();
 
   // A Send: chat stores the message; the window then runs the turn on this computer.
   const project = await h.folder("invoices-app");
   const typed = 'Fix the "totals" ✓\n  keep   these spaces\tand tabs';
-  const sent = await desk.mutation(chat.threads.start, {
-    text: typed,
-    folder: { kind: "chosen", path: project },
-  });
+  const sent = await startChosen(desk, chat, typed, project);
   const turns = h.watch(other, ai.turns.list, { threadId: sent.threadId });
   const messages = h.watch(other, chat.messages.list, { threadId: sent.threadId });
   const run = (messageId, more = {}) => begin(desk, { ...sent, messageId, folder: project, ...more });
@@ -128,17 +141,23 @@ async function directTurns() {
     name: "turn-functions",
     async prepare(sources) {
       await installHookClient(sources);
+      await installOutputClient(sources);
       await cp(new URL("./fixtures/ai-rows-probe/probe.ts", import.meta.url), join(sources, "ai", "src/server/probe.ts"));
     },
   });
   try {
     const address = await clean.serve("turns", { shared: true });
-    const desk = await clean.connect(address, { local: true });
+    const desk = await clean.connect(address, {
+      token: await clean.ownerDevice(address, "Desk"), local: true, attach: true,
+    });
     const other = await clean.connect(address);
     const foreign = await clean.connect(address, { token: (await clean.signInMember(address, "Noor")).key });
     const secondDevice = await clean.connect(address, { token: await clean.ownerDevice(address, "Other device") });
     const folder = await clean.folder("project");
-    await reportsReachTheReply(clean, desk, other, folder);
+    // Both protocols must render the same reports. Already-started turns may
+    // still use the old workspace writer after the plugin is upgraded.
+    await reportsReachTheReply(clean, desk, other, folder, "runner");
+    await reportsReachTheReply(clean, desk, other, folder, "legacy");
     await longReports(clean, desk, other, folder);
     await queueTurns(clean, desk, folder);
     await ownershipAndStop(clean, desk, foreign, secondDevice, folder);
@@ -153,11 +172,14 @@ async function directTurns() {
   }
 }
 
-async function reportsReachTheReply(clean, desk, other, folder) {
+async function reportsReachTheReply(clean, desk, other, folder, protocol) {
   const { ai, chat } = clean.api;
-  const sent = await desk.mutation(chat.threads.start, { text: "Fix the token refresh", folder: { kind: "chosen", path: folder } });
+  const sent = await startChosen(desk, chat, "Fix the token refresh", folder);
   const replyCapability = replyToken();
-  const { turnId } = await begin(desk, { ...sent, folder, model: "work", replyToken: replyCapability });
+  const settings = { ...sent, model: "work", replyToken: replyCapability };
+  const { turnId } = protocol === "runner"
+    ? await beginPublished(desk, settings)
+    : await begin(desk, { ...settings, folder });
   await desk.mutation(ai.turns.useDiscoveredSettings, { turnId, model: "work", modelName: "work", access: "full", replyToken: replyCapability });
   const tasks = [
     { text: "Refresh the cached token with the session", state: "running" },
@@ -171,7 +193,9 @@ async function reportsReachTheReply(clean, desk, other, folder) {
   });
   const helper = { key: "helper", type: "helper", name: "Explore", title: "Find where the token is cached",
     state: "done", startedAt, finishedAt: startedAt + 1, text: "Session.current keeps the token from before refresh()." };
-  const write = (parts) => desk.mutation(ai.turns.write, { turnId, ...parts });
+  const write = (parts) => protocol === "runner"
+    ? publish(desk, { turnId, ...parts })
+    : desk.mutation(ai.turns.write, { turnId, ...parts });
   const replies = clean.watch(other, ai.turns.replies, { threadId: sent.threadId });
   await write({ thinking: "The session test fails since the refresh change. ", tasks, steps: [
     step("read", "read", "src/auth/session.ts"),
@@ -192,9 +216,21 @@ async function reportsReachTheReply(clean, desk, other, folder) {
   assert.ok(read.finishedAt >= read.startedAt);
   assert.equal(opened.steps.find((entry) => entry.kind === "command").finishedAt, undefined);
 
+  const prefix = "The cache outlived the token.";
+  if (protocol === "runner") {
+    await assert.rejects(desk.mutation(ai.turns.write, { turnId, text: "wrong writer" }), /Runner publication/);
+    const output = clean.watch(other, ai.turns.output, { turnId });
+    await write({ text: prefix });
+    const partial = await output.until("first published delta", (value) => value?.version === 1);
+    assert.deepEqual(partial, { key: turnId, version: 1, value: prefix });
+    assert.equal((await desk.query(ai.output.active, { turnId })).value, prefix);
+    // Streaming follows turns.output. Chat receives the sealed answer only at finish.
+    const transcript = await other.query(chat.messages.list, { threadId: sent.threadId });
+    assert.deepEqual(replyOf(live)(transcript).parts, []);
+  }
   await write({
     thinking: "The cached token is the suspect.",
-    text: "The cache outlived the token. I fixed the cache, not the test.",
+    text: (protocol === "runner" ? "" : prefix) + " I fixed the cache, not the test.",
     tasks: tasks.map((task, i) => ({ ...task, state: i < 2 ? "done" : "pending" })),
     plan: "1. Refresh the cached token together with the session.\n2. Run the auth tests.\n3. Push the branch and open a PR.",
     usage: { inputTokens: 12400, outputTokens: 1100, cachedInputTokens: 9000, costUsd: 0.04 },
@@ -210,7 +246,7 @@ async function reportsReachTheReply(clean, desk, other, folder) {
 
 async function ownershipAndStop(clean, desk, foreign, secondDevice, folder) {
   const { ai, chat } = clean.api;
-  const start = (text) => desk.mutation(chat.threads.start, { text, folder: { kind: "chosen", path: folder } });
+  const start = (text) => startChosen(desk, chat, text, folder);
   const first = await start("Check ownership");
   const elsewhere = await start("Other thread");
   await assert.rejects(begin(desk, { ...first, threadId: elsewhere.threadId, folder }), /not in this thread/);
@@ -304,7 +340,7 @@ async function checkStoredReports(clean, other, done) {
 /** More than 1 MiB of thinking and a long plan: kept cut at their limits, and the turn still finishes. */
 async function longReports(clean, desk, other, folder) {
   const { ai, chat } = clean.api;
-  const sent = await desk.mutation(chat.threads.start, { text: "Think hard", folder: { kind: "chosen", path: folder } });
+  const sent = await startChosen(desk, chat, "Think hard", folder);
   const { turnId } = await begin(desk, { ...sent, folder });
   const thinkingChunk = 'Weighing the "cache" again.\n'.repeat(1600);
   for (let i = 0; i < 25; i++) await desk.mutation(ai.turns.write, { turnId, thinking: thinkingChunk });
@@ -330,7 +366,7 @@ async function longReports(clean, desk, other, folder) {
 
 async function threadDeletionCleanup(clean, desk, foreign, secondDevice, folder) {
   const { ai, chat } = clean.api;
-  const sent = await desk.mutation(chat.threads.start, { text: "Show the work", folder: { kind: "chosen", path: folder } });
+  const sent = await startChosen(desk, chat, "Show the work", folder);
   const { threadId } = sent;
   const { turnId } = await begin(desk, { ...sent, folder });
   await desk.mutation(ai.turns.write, {
@@ -414,13 +450,13 @@ async function sharedServer(h) {
   const { ai, chat } = h.api;
   const address = await h.serve("shared", { shared: true });
   const owner = await h.connect(address, { token: h.ownerToken });
-  const without = await h.connect(address, { token: (await h.signInMember(address, "Clara")).key, local: true });
+  const without = await h.connect(address, { token: (await h.signInMember(address, "Clara")).key, local: true, attach: true });
   const { threadId } = await owner.mutation(chat.threads.start, {
     text: "A thread with no folder supplier",
     folder: { kind: "own" },
   });
   await memberWithoutFolder(h, without, threadId);
-  const laptop = await h.connect(address, { token: await h.ownerDevice(address, "Laptop"), local: true });
+  const laptop = await h.connect(address, { token: await h.ownerDevice(address, "Laptop"), local: true, attach: true });
   const desktop = await h.connect(address, { token: await h.ownerDevice(address, "Desktop") });
   const member = await h.connect(address, { token: (await h.signInMember(address, "Noor")).key });
   const sent = await laptop.mutation(chat.threads.start, { text: "Plan the week", folder: { kind: "own" } });
@@ -549,20 +585,19 @@ async function memberWithSuppliedFolder(h) {
   const { ai, chat } = h.api;
   const pluginsDir = await installMemberFolderProbe(h);
   const address = await h.serve("shared-member-folder", { shared: true, pluginsDir });
-  const owner = await h.connect(address, { token: h.ownerToken, local: true, pluginsDir });
+  const owner = await h.connect(address, {
+    token: await h.ownerDevice(address, "Owner"), local: true, attach: true, pluginsDir,
+  });
   const { key } = await h.signInMember(address, "Ari");
-  const member = await h.connect(address, { token: key, local: true, pluginsDir });
+  const member = await h.connect(address, { token: key, local: true, attach: true, pluginsDir });
   const outsider = await h.connect(address, {
-    token: (await h.signInMember(address, "Bea")).key, local: true, pluginsDir,
+    token: (await h.signInMember(address, "Bea")).key, local: true, attach: true, pluginsDir,
   });
   const { user, device } = await member.query(authCaller, {});
   const ownerFolder = await h.folder("owner-project");
   const folder = join(h.scratch, "member-project");
   const forged = await h.folder("forged-project");
-  const { threadId } = await owner.mutation(chat.threads.start, {
-    text: "Owner's thread",
-    folder: { kind: "chosen", path: ownerFolder },
-  });
+  const { threadId } = await startChosen(owner, chat, "Owner's thread", ownerFolder);
   const args = { threadId };
   const settings = { agent, model: "default", access: "full" };
   await memberWithoutFolder(h, member, threadId);
@@ -616,9 +651,7 @@ async function noteHooks(h, owner) {
   for (const outcome of ["provided", "throws"]) {
     const folder = await h.folder("note-probe-" + outcome);
     const typed = "The original chat message";
-    const { threadId, messageId } = await owner.mutation(chat.threads.start, {
-      text: typed, folder: { kind: "chosen", path: folder },
-    });
+    const { threadId, messageId } = await startChosen(owner, chat, typed, folder);
     const active = await prepare(owner, { threadId, messageId, folder });
     assert.deepEqual(active.notes, outcome === "provided" ? ["note from the provider"] : []);
     const result = await active.complete();
@@ -760,7 +793,6 @@ async function withoutAgents(clean, desk) {
   const result = await desk.action(ai.run.turn, {
     threadId: sent.threadId,
     messageId: sent.messageId,
-    folder: clean.home,
     agentId: agent.id,
   });
   assert.deepEqual(result, { failed: true, kind: "NoAgent", data: { agentId: agent.id } });

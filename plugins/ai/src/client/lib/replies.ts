@@ -1,4 +1,5 @@
 import type { ResultOf, TokamaqClient } from "@tokamaq/sdk";
+import { useClient } from "@tokamaq/sdk/client";
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { MessageProps } from "plugin:chat/client";
 import { api } from "../../server/_generated/api";
@@ -7,6 +8,8 @@ import { kinds } from "./kinds";
 /** One turn as `turns:replies` answers it: what its reply draws without being opened. */
 export type Turn = ResultOf<typeof api.turns.replies>[number];
 export type Helper = Turn["helpers"][number];
+/** One delegated task as the parent's reply draws it (`reply-rows.ts`). */
+export type Delegated = Turn["delegated"][number];
 /** A tool step, as an opened actions line reads it (`turns:steps`). */
 export type Step = NonNullable<ResultOf<typeof api.turns.steps>>["steps"][number];
 
@@ -21,7 +24,7 @@ interface Thread {
   byReply: Accessor<ReadonlyMap<string, Turn>>;
   stop: () => void;
 }
-const threads = new Map<string, Thread>();
+const byClient = new WeakMap<TokamaqClient, Map<string, Thread>>();
 /** Bumped when a thread's subscription starts or stops, so `shownTurn` notices one that appears. */
 const [threadsChanged, setThreadsChanged] = createSignal(0, { ownedWrite: true });
 
@@ -33,19 +36,24 @@ const [threadsChanged, setThreadsChanged] = createSignal(0, { ownedWrite: true }
  * no turn wrote.
  */
 export function useTurn(client: TokamaqClient, props: MessageProps): Accessor<Turn | undefined> {
+  let threads = byClient.get(client);
+  if (!threads) byClient.set(client, (threads = new Map()));
   const threadId = props.threadId;
   let thread = threads.get(threadId);
   if (!thread) {
     // A plain signal, not a memo: a memo would belong to the first reply's
     // component and stop when it unmounts, while other replies still read it.
     const [byReply, setByReply] = createSignal<ReadonlyMap<string, Turn>>(new Map(), { ownedWrite: true });
-    const stop = client.subscribe(api.turns.replies, { threadId }, (event) => {
-      if ("value" in event)
+    const clear = () => setByReply(new Map());
+    const unregister = client.onCacheReset?.(clear);
+    const unsubscribe = client.subscribe(api.turns.replies, { threadId }, (event) => {
+      if ("error" in event) clear();
+      else
         setByReply(
           new Map(event.value.flatMap((turn) => (turn.replyId ? [[turn.replyId, turn] as const] : []))),
         );
     });
-    thread = { users: 0, byReply, stop };
+    thread = { users: 0, byReply, stop: () => { unsubscribe(); unregister?.(); } };
     threads.set(threadId, thread);
     setThreadsChanged((n) => n + 1);
   }
@@ -69,7 +77,7 @@ export function useTurn(client: TokamaqClient, props: MessageProps): Accessor<Tu
  */
 export function shownTurn(props: MessageProps): Turn | undefined {
   threadsChanged();
-  return threads.get(props.threadId)?.byReply().get(props.message._id);
+  return byClient.get(useClient())?.get(props.threadId)?.byReply().get(props.message._id);
 }
 
 /** The current time, every second while `active` holds, for a running clock; still otherwise. */
@@ -140,4 +148,125 @@ export function usageLine(usage: NonNullable<Turn["usage"]>): string | undefined
   if (usage.costUsd !== undefined)
     parts.push(usage.costUsd < 0.01 ? "<$0.01" : `$${usage.costUsd.toFixed(2)}`);
   return parts.join(" · ");
+}
+
+/** "Thought 14s" for a finished stretch of thinking; just "Thought" under a second. */
+export function thought(ms: number | undefined): string {
+  return ms !== undefined && ms >= 1000 ? `Thought ${duration(ms).replace(/\.\ds$/, "s")}` : "Thought";
+}
+
+/**
+ * What the live head says while a turn runs, in one line: the state's icon,
+ * a verb in ink and its detail ("Thinking · Writing the brief for Codex",
+ * "Running · pnpm build", "Waiting · on Codex 6.3 Astra", "Needs you · to
+ * approve a deploy"). Read in this order: a question, a Stop, the step in
+ * progress, children still working, then what the agent reported last.
+ */
+export function liveHead(turn: Turn): {
+  status: "running" | "needs-you";
+  verb: string;
+  detail?: string;
+  mono?: boolean;
+  /** For a question, what it is about (the command), in mono after the detail. */
+  subject?: string;
+} {
+  if (turn.state === "waiting" && turn.question)
+    return {
+      status: "needs-you",
+      verb: "Needs you",
+      detail: `to ${turn.question.action}`,
+      ...(turn.question.subject && { subject: turn.question.subject }),
+    };
+  if (turn.stoppingAt !== undefined) return { status: "running", verb: "Stopping" };
+  const step = turn.current;
+  if (step && step.type === "tool" && step.kind !== "other") {
+    const { verb, detail } = doingParts(step);
+    return { status: "running", verb, detail, mono: true };
+  }
+  const open = turn.delegated.filter((task) => task.state === "starting" || task.state === "running");
+  if (open.length > 0 && (!step || step.kind === "other"))
+    return {
+      status: "running",
+      verb: "Waiting",
+      detail: `on ${open.map((task) => childName(task)).join(" and ")}`,
+    };
+  if (step) {
+    const { verb, detail } = doingParts(step);
+    return { status: "running", verb, detail };
+  }
+  if (turn.lastOutput === "thinking")
+    return { status: "running", verb: "Thinking", ...(turn.thinkingHeadline && { detail: turn.thinkingHeadline }) };
+  if (turn.lastOutput === "text") return { status: "running", verb: "Writing" };
+  return { status: "running", verb: "Working" };
+}
+
+/**
+ * A child agent as its Delegated row names it: the agent and the model it
+ * runs ("Codex 6.3 Astra", "Claude Fable 5.2"), or just the agent.
+ */
+export function childName(task: Pick<Delegated, "agent" | "modelName">): string {
+  const model = task.modelName?.replace(/^(default)\s*\(recommended\)$/i, "$1").trim();
+  if (!model || /^default$/i.test(model)) return task.agent.name;
+  return model.toLowerCase().startsWith(task.agent.name.toLowerCase()) ? model : `${task.agent.name} ${model}`;
+}
+
+/** A delegated task's title, or the agent's when an older task kept none. */
+export function taskTitle(task: Pick<Delegated, "title" | "agent">): string {
+  return task.title?.trim() || `${task.agent.name} task`;
+}
+
+/**
+ * The runs of each delegated task, oldest first: tasks with the same title
+ * are one task the parent tried again. A run after the first is "Retry 2",
+ * "Retry 3"; a finished reply keeps one row per task, its latest run.
+ */
+export function taskRuns(delegated: readonly Delegated[]): { run: Delegated; retry: number }[] {
+  const seen = new Map<string, number>();
+  return delegated.map((run) => {
+    const key = taskTitle(run).toLowerCase();
+    const retry = (seen.get(key) ?? 0) + 1;
+    seen.set(key, retry);
+    return { run, retry };
+  });
+}
+
+/** The latest run of each task with how often it was retried and the time across its runs. */
+export function settledTasks(
+  delegated: readonly Delegated[],
+): { task: Delegated; retries: number; elapsedMs: number }[] {
+  const byTitle = new Map<string, Delegated[]>();
+  for (const run of delegated) {
+    const key = taskTitle(run).toLowerCase();
+    byTitle.set(key, [...(byTitle.get(key) ?? []), run]);
+  }
+  return [...byTitle.values()].map((runs) => {
+    const last = runs.at(-1)!;
+    const end = Math.max(...runs.map((run) => run.finishedAt ?? run.createdAt));
+    return { task: last, retries: runs.length - 1, elapsedMs: end - runs[0]!.createdAt };
+  });
+}
+
+/** "3 runs of 2 tasks", or "2 tasks" when none was retried. */
+export function runsLabel(delegated: readonly Delegated[]): string {
+  const tasks = new Set(delegated.map((run) => taskTitle(run).toLowerCase())).size;
+  const noun = `${tasks} ${tasks === 1 ? "task" : "tasks"}`;
+  return delegated.length > tasks ? `${delegated.length} runs of ${noun}` : noun;
+}
+
+/** Everything the delegated children reported together, for the reply's split usage line. */
+export function delegatedUsage(delegated: readonly Delegated[]): NonNullable<Turn["usage"]> | undefined {
+  const reported = delegated.flatMap((run) => (run.usage ? [run.usage] : []));
+  if (reported.length === 0) return undefined;
+  const costs = reported.flatMap((usage) => (usage.costUsd === undefined ? [] : [usage.costUsd]));
+  return {
+    inputTokens: reported.reduce((sum, usage) => sum + usage.inputTokens, 0),
+    outputTokens: reported.reduce((sum, usage) => sum + usage.outputTokens, 0),
+    ...(costs.length === reported.length && { costUsd: costs.reduce((sum, cost) => sum + cost, 0) }),
+  };
+}
+
+/** Why a child stopped or failed, as a sentence: "Parent finished", "Sandbox blocked a write". */
+export function endReason(error: string | undefined): string | undefined {
+  const text = error?.replace(/^stopped:\s*/i, "").trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : undefined;
 }

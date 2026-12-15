@@ -1,16 +1,16 @@
 import {
   LOCAL_USER,
-  createFunctions,
+  createServer,
   type DatabaseReader,
-  type ModelFromSchema,
+  type ModelForPlacement,
   type Id,
 } from "@tokamaq/sdk";
 import schema from "./schema";
 
-export const { query, mutation } = createFunctions(schema);
+export const { query, mutation, internalMutation } = createServer(schema);
 
 export const DEFAULT_TITLE = "New thread";
-export type Model = ModelFromSchema<typeof schema>;
+export type Model = ModelForPlacement<typeof schema, "server">;
 
 /** Who started the thread, including threads saved before chat stored a creator. */
 export function threadCreatorId(thread: { createdBy?: string }): string {

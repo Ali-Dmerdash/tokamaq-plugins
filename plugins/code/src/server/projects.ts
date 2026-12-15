@@ -1,7 +1,7 @@
-import { createFunctions, v } from "@tokamaq/sdk";
+import { createRunner, v } from "@tokamaq/sdk";
 import schema from "./schema";
 
-const { mutation, query } = createFunctions(schema);
+const { mutation, query } = createRunner(schema);
 
 export const PROJECT_COLORS = ["purple", "teal", "blue", "amber", "rose", "green"] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];

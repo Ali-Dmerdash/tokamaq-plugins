@@ -1,10 +1,9 @@
 import { isFailure, type Id, type TokamaqClient } from "@tokamaq/sdk";
-import { resolveFolder } from "plugin:chat/client";
 import type { TurnView } from "../../server/_functions";
 import { runWindowTurn } from "./turn-controls";
 import { errorText, hookRunnerUpdate } from "../../shared/turn-shared";
 import { api, notice, reasonLine } from "./agents";
-import { onCallerAction, windowAction } from "./window-actions";
+import { onCallerAction } from "./window-actions";
 
 /** Watch across threads: the first snapshot after reloading can pick up a ready queue too. */
 export function watchQueue(client: TokamaqClient): () => void {
@@ -67,20 +66,10 @@ export function watchQueue(client: TokamaqClient): () => void {
 
 async function launchQueued(client: TokamaqClient, head: TurnView, isClosed: () => boolean) {
   const threadId = head.threadId as Id<"threads">;
-  const folder = await resolveFolder(client, threadId);
   if (isClosed()) return;
-  if (folder === undefined) {
-    // Without a Runner this window cannot resolve device folders; leave the head for a window that can.
-    const working = await windowAction(client, api.working.list, {});
-    if (isFailure(working)) return working.kind;
-    const reason = "The queue could not run: this thread's folder could not be resolved.";
-    notice.set(reason);
-    return settle(client, head, reason);
-  }
   const result = await runWindowTurn(client, {
     threadId,
     messageId: head.messageId,
-    folder,
     agentId: head.agent.id,
   });
   if (result === undefined) return;

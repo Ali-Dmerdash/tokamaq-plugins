@@ -38,7 +38,16 @@ const mcp = createApi<{ sessions: {
 type Context = Pick<QueryContext<Model>, "auth" | "call" | "db" | "runQuery">;
 type Refusal = { error: string };
 
-async function parent(ctx: Context): Promise<Refusal | { turnId: Id<"turns">; threadId: Id<"threads">; access: "ask" | "full"; folder: string }> {
+/** The running parent turn a task tool acts for, with the agent that runs it (who a child's prompt is from). */
+type Parent = {
+  turnId: Id<"turns">;
+  threadId: Id<"threads">;
+  access: "ask" | "full";
+  agent: { id: string; name: string };
+  modelName?: string;
+};
+
+async function parent(ctx: Context): Promise<Refusal | Parent> {
   const threadId = ctx.call.threadId;
   if (!threadId) return { error: "Task tools need a running parent thread." } as const;
   if (await taskInThread(ctx.db, threadId)) return { error: "A child thread cannot use task tools." } as const;
@@ -55,9 +64,12 @@ async function parent(ctx: Context): Promise<Refusal | { turnId: Id<"turns">; th
   } catch {
     return noSession;
   }
-  const folder = await ctx.runQuery(chat.deviceFolder, { threadId: chatThread(threadId) });
+  const folder = await ctx.runQuery(chat.callerFolder, { threadId: chatThread(threadId) });
   if (!folder) return { error: "The parent thread has no folder on this device." };
-  return { turnId: turn._id, threadId, access: turn.access, folder };
+  return {
+    turnId: turn._id, threadId, access: turn.access, agent: turn.agent,
+    ...(turn.modelName !== undefined && { modelName: turn.modelName }),
+  };
 }
 
 export const readParent = internalQuery({
@@ -90,6 +102,7 @@ export const readOwned = internalQuery({
 export const reserve = internalMutation({
   args: {
     parentTurnId: v.id("turns"), agent: who, model: v.optional(v.string()), workspace: taskWorkspace,
+    title: v.optional(v.string()),
   },
   async handler(ctx, { parentTurnId, ...input }): Promise<Refusal | { taskId: Id<"tasks"> }> {
     const current = await parent(ctx);
@@ -106,7 +119,7 @@ export const reserve = internalMutation({
     const error = limitRefusal(slots);
     if (error) return { error };
     const taskId = await ctx.db.insert("tasks", {
-      ...input, folder: current.folder, owner: ctx.auth.user.id, parentThreadId: current.threadId, parentTurnId, access: current.access,
+      ...input, owner: ctx.auth.user.id, parentThreadId: current.threadId, parentTurnId, access: current.access,
       depth: 1, state: "starting", createdAt: Date.now(),
     });
     return { taskId };
@@ -117,9 +130,9 @@ export const reserve = internalMutation({
 export const attach = internalMutation({
   args: {
     taskId: v.id("tasks"), childThreadId: v.string(), messageId: v.string(),
-    folder: v.string(), branch: v.optional(v.string()), error: v.optional(v.string()), ...agentSettings,
+    branch: v.optional(v.string()), error: v.optional(v.string()), ...agentSettings,
   },
-  async handler(ctx, { taskId, childThreadId, messageId, folder, branch, error, ...settings }) {
+  async handler(ctx, { taskId, childThreadId, messageId, branch, error, ...settings }) {
     const task = await ctx.db.get(taskId);
     if (!task || task.owner !== ctx.auth.user.id || task.parentThreadId !== ctx.call.threadId || task.childThreadId)
       throw new Error("Cannot attach a child to this task.");
@@ -130,7 +143,7 @@ export const attach = internalMutation({
       throw new Error("That message is not this task's first prompt.");
     if (!taskIsOpen(task)) {
       await ctx.runMutation(chat.deliverMessage, { messageId: chatMessage(messageId), stopped: true });
-      const link = { childThreadId, folder, ...(branch && { branch }) };
+      const link = { childThreadId, ...(branch && { branch }) };
       await ctx.db.patch(taskId, link);
       return { ...task, ...link };
     }
@@ -142,7 +155,7 @@ export const attach = internalMutation({
     const downgraded = !stopped && task.workspace === "shared" && access !== "full";
     if (downgraded) error = "Shared folders require Full access for the parent turn.";
     if (error !== undefined) error = boundedError(error);
-    const link = { childThreadId, folder, access, ...(branch && { branch }) };
+    const link = { childThreadId, access, ...(branch && { branch }) };
     if (stopped || error) {
       await ctx.runMutation(chat.deliverMessage, { messageId: chatMessage(messageId), ...(stopped || downgraded ? { stopped: true } : { error }) });
       const outcome = stopped
@@ -156,8 +169,9 @@ export const attach = internalMutation({
     const { turnId: childTurnId } = await queueMessage(ctx, childThreadId, messageId, {
       ...settings, agent: task.agent, access,
     }, message.createdAt);
-    await ctx.db.patch(taskId, { ...link, childTurnId });
-    return { ...task, ...link, childTurnId };
+    const named = settings.modelName === undefined ? {} : { modelName: settings.modelName };
+    await ctx.db.patch(taskId, { ...link, ...named, childTurnId });
+    return { ...task, ...link, ...named, childTurnId };
   },
 });
 

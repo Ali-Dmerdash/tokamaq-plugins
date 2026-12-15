@@ -1,6 +1,5 @@
-import { pluginOnly, v, type CallerActionContext, type JsonObject } from "@tokamaq/sdk";
+import { runner, pluginOnly, v, type CallerActionContext, type JsonObject } from "@tokamaq/sdk";
 import { internal } from "./_generated/internal";
-import { action, internalAction } from "./functions";
 import { awaitCall, CallQueue } from "./call-queue";
 import { toolDescription, toolFingerprint } from "./tool-definition";
 import { authorization } from "./oauth-client";
@@ -56,10 +55,10 @@ export function disconnectClients(store: RegistrationStore, server: string, revi
   }
 }
 
-export const hold = pluginOnly(action({
-  on: "caller",
-  args: { id: v.string() },
-  async handler(ctx, { id }) {
+// Only the Runner needs the working directory; the workspace authorizes the session by ID.
+export const hold = pluginOnly(runner.action({
+  args: { id: v.string(), folder: v.string() },
+  async handler(ctx, { id, folder }) {
     if (hubs.has(id) || ctx.signal.aborted || ctx.retiring?.aborted) return null;
     const controller = new AbortController();
     const entry: Starting = { ctx, controller };
@@ -74,8 +73,8 @@ export const hold = pluginOnly(action({
     ctx.signal.addEventListener("abort", abort, { once: true });
     ctx.retiring?.addEventListener("abort", abort, { once: true });
     try {
-      const folder = await ctx.runQuery(internal.sessions.hubFolder, { id });
-      if (!folder || controller.signal.aborted) return null;
+      const authorized = await ctx.runQuery(internal.sessions.hubAuthorized, { id });
+      if (!authorized || !folder || controller.signal.aborted) return null;
       const [allSnapshot, allRules, overrides] = await Promise.all([
         approved(ctx),
         sourceRules(ctx),
@@ -119,8 +118,7 @@ export const hold = pluginOnly(action({
   },
 }));
 
-export const ready = pluginOnly(action({
-  on: "caller",
+export const ready = pluginOnly(runner.action({
   args: { id: v.string() },
   handler: (ctx, { id }) => {
     const hub = ownHub(ctx, id);
@@ -128,8 +126,7 @@ export const ready = pluginOnly(action({
   },
 }));
 
-export const activate = pluginOnly(action({
-  on: "caller",
+export const activate = pluginOnly(runner.action({
   args: { id: v.string() },
   handler: (ctx, { id }) => {
     const hub = ownHub(ctx, id);
@@ -196,8 +193,7 @@ async function sourceTools(ctx: CallerActionContext, hub: Hub) {
   return (await hub.contributions).filter(({ rule, plugin }) => hub.rules.has(rule) && rules.has(rule) && !disabledPlugins.has(plugin));
 }
 
-export const listTools = internalAction({
-  on: "caller",
+export const listTools = runner.internalAction({
   args: { id: v.string() },
   async handler(ctx, { id }): Promise<McpTool[]> {
     const hub = ownHub(ctx, id);
@@ -219,8 +215,7 @@ export const listTools = internalAction({
   },
 });
 
-export const callTool = internalAction({
-  on: "caller",
+export const callTool = runner.internalAction({
   args: { id: v.string(), name: v.string(), args: v.any() },
   async handler(ctx, { id, name, args }): Promise<ToolResult> {
     const deadline = Date.now() + callMs;

@@ -1,11 +1,11 @@
 import {
-  createFunctions,
+  createServer,
   fail,
   isFailure,
   type AuthContext,
   type Doc,
   type Id,
-  type ModelFromSchema,
+  type ModelForPlacement,
   type MutationContext,
   type QueryContext,
   v,
@@ -29,8 +29,8 @@ import schema from "./schema";
  * list only; hidden entries keep their place among the stored ones.
  */
 
-const { query, mutation, internalQuery, internalMutation } = createFunctions(schema);
-type Model = ModelFromSchema<typeof schema>;
+const { query, mutation, internalQuery, internalMutation } = createServer(schema);
+type Model = ModelForPlacement<typeof schema, "server">;
 type Row = Doc<Model, "profiles">;
 type Reader = QueryContext<Model> | MutationContext<Model>;
 

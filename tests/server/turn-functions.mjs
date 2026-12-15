@@ -6,12 +6,33 @@ import { api as ai } from "../../plugins/ai/src/server/_generated/api.ts";
 import { BEAT_MS } from "../../plugins/ai/src/shared/turn-timing.ts";
 
 const hooks = createApi("ai")["test-hook-client"];
+const output = createApi("ai")["test-output-client"];
 export const agent = { id: "codex", name: "Codex" };
 export const replyToken = () => randomBytes(32).toString("hex");
 
 // Only scratch builds include the entry point; the production dispatcher still owns the hooks.
 export function installHookClient(sources) {
   return cp(new URL("./fixtures/ai-hook-client.ts", import.meta.url), join(sources, "ai", "src/server/test-hook-client.ts"));
+}
+
+export function installOutputClient(sources) {
+  return cp(new URL("./fixtures/ai-output-client.ts", import.meta.url), join(sources, "ai", "src/server/test-output-client.ts"));
+}
+
+export function beginPublished(client, args) {
+  return begin(client, { ...args, published: true });
+}
+
+export function publish(client, args) {
+  return client.action(output.publish, args);
+}
+
+export function rememberSession(client, args) {
+  return client.action(output.remember, args);
+}
+
+export function localSession(client, args) {
+  return client.action(output.session, args);
 }
 
 export function begin(client, args) {

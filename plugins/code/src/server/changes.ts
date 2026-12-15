@@ -1,5 +1,5 @@
-import { action, pluginOnly, v, type CallerActionContext, type Id } from "@tokamaq/sdk";
-import { api as chat } from "plugin:chat/server";
+import { runner, pluginOnly, v, type CallerActionContext, type Id } from "@tokamaq/sdk";
+import { primaryRoot } from "./repos";
 import { changedPaths, currentBranch, turnChange, turnDiff } from "../local/changes";
 import { repository, type Repository } from "../local/git";
 
@@ -21,7 +21,7 @@ async function withRepository<T>(
   threadId: Id<"threads">,
   read: (repo: Repository) => Promise<T>,
 ): Promise<T | null> {
-  const folder = await ctx.runQuery(chat.deviceFolder, { threadId });
+  const folder = await primaryRoot(ctx, threadId);
   if (!folder) return null;
   const key = JSON.stringify([ctx.auth.user.id, ctx.auth.device.id, threadId, folder]);
   let repo = repositories.get(key);
@@ -43,31 +43,27 @@ async function withRepository<T>(
  * `ranEarlier` lists the thread's earlier turns whose agent ran, so a turn
  * after one that ran without Git can say tracking started.
  */
-export const forTurn = action({
-  on: "caller",
+export const forTurn = runner.action({
   args: { threadId: v.id("threads"), turnId: v.string(), ranEarlier: v.array(v.string()) },
   handler: (ctx, { threadId, turnId, ranEarlier }) =>
     withRepository(ctx, threadId, (repo) => turnChange(ctx, { ...repo, threadId, turnId }, ranEarlier)),
 });
 
 /** The review panel: the turn's files with counts and plain diffs, cut at a line budget. */
-export const diff = action({
-  on: "caller",
+export const diff = runner.action({
   args: { threadId: v.id("threads"), turnId: v.string() },
   handler: (ctx, { threadId, turnId }) =>
     withRepository(ctx, threadId, (repo) => turnDiff(ctx, { ...repo, threadId, turnId })),
 });
 
 /** The branch for the thread header's chip; null without Git. */
-export const branch = action({
-  on: "caller",
+export const branch = runner.action({
   args: { threadId: v.id("threads") },
   handler: (ctx, { threadId }) =>
     withRepository(ctx, threadId, (repo) => currentBranch(ctx, repo)).catch(() => null),
 });
 
-export const taskPaths = pluginOnly(action({
-  on: "caller",
+export const taskPaths = pluginOnly(runner.action({
   args: { turnId: v.string() },
   async handler(ctx, { turnId }) {
     const threadId = ctx.call.threadId;

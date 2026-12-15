@@ -5,6 +5,9 @@ ships with no plugins: it loads whatever builds are in its **plugins folder**.
 This repository builds and installs `chat`, `ai`, `code`, `claude`, `codex`,
 `basic-auth`, `antigravity`, `code-sync`, `mcp`, `agent-proxy` and `ai-profiles`.
 
+For the API v2 launch set, follow the [stopped-copy upgrade and recovery guide](scripts/migration/README.md)
+before replacing existing builds. Code Sync is outside that migration.
+
 ## Set up
 
 You need [proto](https://moonrepo.dev/proto) (or Bun 1.4.4) and a Tokamaq

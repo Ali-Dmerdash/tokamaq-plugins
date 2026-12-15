@@ -1,7 +1,6 @@
 /// <reference types="node" />
-import { v, type CallerActionContext } from "@tokamaq/sdk";
+import { runner, v, type CallerActionContext } from "@tokamaq/sdk";
 import { internal } from "./_generated/internal";
-import { action } from "./functions";
 import { recoverClosed } from "./recovery";
 import { newToken } from "./token";
 import { registrations, type Registration } from "./registration-store";
@@ -67,8 +66,7 @@ function checkName(name: string) {
     throw new Error("Use a server name starting with a lowercase letter, up to 24 letters, numbers, dashes or underscores.");
 }
 
-export const list = action({
-  on: "caller",
+export const list = runner.action({
   description: "List external MCP servers registered in Tokamaq on this device.",
   args: {},
   handler: async (ctx) => {
@@ -77,8 +75,7 @@ export const list = action({
   },
 });
 
-export const set = action({
-  on: "caller",
+export const set = runner.action({
   description: "Register or update an external HTTP or stdio MCP server in Tokamaq on this device.",
   args: { name: v.string(), server: serverInput },
   handler: async (ctx, { name, server }) => {
@@ -143,8 +140,7 @@ async function discover(ctx: CallerActionContext, name: string) {
   await inspectServer(ctx, name, async () => {}).catch(() => {});
 }
 
-export const remove = action({
-  on: "caller",
+export const remove = runner.action({
   description: "Remove a registered external MCP server from Tokamaq on this device.",
   args: { name: v.string() },
   handler: async (ctx, { name }) => {
@@ -160,8 +156,7 @@ export const remove = action({
   },
 });
 
-export const tools = action({
-  on: "caller",
+export const tools = runner.action({
   description: "Connect to a registered MCP server and list its tools with fingerprints and enabled status.",
   args: { name: v.string() },
   async handler(ctx, { name }) {
@@ -198,8 +193,7 @@ async function switchServer(ctx: CallerActionContext, name: string, enabled: boo
   if (enabled) await discover(ctx, name);
 }
 
-export const setServer = action({
-  on: "caller",
+export const setServer = runner.action({
   description: "Turn every tool on a registered MCP server on or off at once.",
   args: { name: v.string(), enabled: v.boolean() },
   handler: (ctx, { name, enabled }) => switchServer(ctx, name, enabled),
@@ -207,8 +201,7 @@ export const setServer = action({
 
 const reviewedTool = v.object({ name: v.string(), fingerprint: v.string() });
 
-export const setTool = action({
-  on: "caller",
+export const setTool = runner.action({
   description: "Turn tools on a registered MCP server on or off. Tools start on. Leave out tool to switch the whole server. " +
     "Turning a tool on also marks a changed definition as reviewed; pass reviewed [{ name, fingerprint }] from mcp__servers__tools to require the definition you saw.",
   args: {

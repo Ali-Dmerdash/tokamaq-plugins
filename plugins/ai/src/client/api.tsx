@@ -7,13 +7,14 @@ import { Show } from "solid-js";
 import * as chat from "plugin:chat/client";
 import { AgentRow } from "./ui/agent-row";
 import { SteeredBody } from "./ui/turn-steers";
+import { StreamingText } from "./ui/reply-text";
 import { hasSteers } from "./lib/steers";
 import { StopButton } from "./ui/turn-controls";
 import { editingQueued, QueuedActions, QueuedEditor } from "./ui/queued-message";
 import { refreshAgents } from "./lib/agents";
 import { newThreadChoices } from "./lib/choices";
 import { ReplyCards } from "./ui/reply-cards";
-import { ReplyHeader } from "./ui/reply-header";
+import { DelegatedMark, ReplyHeader } from "./ui/reply-header";
 import { ReplyWork } from "./ui/reply-work";
 import { isAgentReply, shownTurn } from "./lib/replies";
 import { PermissionCard } from "./ui/permission-card";
@@ -43,6 +44,10 @@ export const Permission = prepend(chat.find("top"), PermissionCard, {
 
 /** An agent's reply: "✳ Claude  opus 5.5" in place of chat's author line. */
 export const ReplyAuthor = layer(chat.find("header"), ReplyHeader, { when: isAgentReply });
+/** A delegated child's first prompt: the parent agent's mark before chat's "Gemini 4 Neon · delegated". */
+export const DelegatedAuthor = prepend(chat.find("header"), DelegatedMark, {
+  when: (props) => props.message.delegatedBy !== undefined,
+});
 /** Above the reply's text: thinking, the actions line and helper rows. */
 export const Work = before(chat.find("body"), ReplyWork, { when: isAgentReply });
 /** Under the reply's text: Tasks, the plan card and usage. */
@@ -62,6 +67,16 @@ export const EditQueued = layer(
 export const Stop = layer(chat.find("SendButton"), StopButton, {
   when: (props) => Boolean(activeFor(props.threadId)),
 });
+
+export const StreamingReply = layer(
+  chat.find("body"),
+  (props, Original) => (
+    <Original>
+      <StreamingText {...props} />
+    </Original>
+  ),
+  { when: (props) => isAgentReply(props) && props.message.status === "streaming" && !hasSteers(shownTurn(props)) },
+);
 
 /**
  * A reply the person steered: its text cut where each follow-up arrived, the

@@ -1,18 +1,20 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { authCaller, createApi, isFailure, type FunctionReference, type Id } from "@tokamaq/sdk";
-import { Region, state, useClient, usePageTitle, useQuery, view } from "@tokamaq/sdk/client";
-import { Button, Icon, ScrollArea, StatusIcon, icons } from "@tokamaq/ui";
+import { authCaller, isFailure, type Id } from "@tokamaq/sdk";
+import { Region, state, useClient, usePageTitle, useQuery, useMutation, view } from "@tokamaq/sdk/client";
+import { Button, Icon, ScrollArea, icons } from "@tokamaq/ui";
 import {
   Composer,
   Message,
   announceSent,
   formatQuoteComment,
+  onShowThread,
   resolveFolder,
   submitDraft,
   type DraftIntent,
-  type Folder,
-  type MessageDoc,
+  messageApi,
+  startLocalThread,
+  useThreadList,
   type Thread,
 } from "plugin:chat/client";
 import { api } from "../../server/_generated/api";
@@ -28,31 +30,23 @@ const CODE_TAB_ICON =
 const ARROW_LEFT =
   "M7.82843 10.9999H20V12.9999H7.82843L13.1924 18.3638L11.7782 19.778L4 11.9999L11.7782 4.22168L13.1924 5.63589L7.82843 10.9999Z";
 
-const chatApi = createApi<{
-  threads: {
-    list: FunctionReference<"query", Record<string, never>, Thread[]>;
-    start: FunctionReference<"mutation", { text: string; folder: Folder }, { threadId: Id<"threads">; messageId: Id<"messages"> }>;
-  };
-  messages: {
-    list: FunctionReference<"query", { threadId: Id<"threads"> }, MessageDoc[]>;
-    post: FunctionReference<"mutation", { threadId: Id<"threads">; text: string }, Id<"messages">>;
-  };
-}>("chat");
-
 const activeCodeThread = state<Id<"threads"> | undefined>(undefined);
 
 export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () => {
   const client = useClient();
   const caller = useQuery(client, authCaller, () => ({}));
-  const threads = useQuery(client, chatApi.threads.list, () => ({}));
-  const projects = useQuery(client, api.projects.list, () => ({}));
+  const threads = useThreadList(() => caller.data());
+  const projects = useQuery(api.projects.list);
+  const createProject = useMutation(api.projects.create);
+  const attachRepo = useMutation(api["repo-data"].attach);
+  const postMessage = useMutation(messageApi.post);
   const [draft, setDraft] = createSignal("");
   const [sending, setSending] = createSignal(false);
   const [newProject, setNewProject] = createSignal<ProjectGroup<Thread> | undefined>(undefined);
   const [sendError, setSendError] = createSignal<string>();
 
-  const allThreads = () => threads.data() ?? [];
-  const grouped = createMemo(() => groupCodeThreads(projects.data() ?? [], allThreads()));
+  const allThreads = () => threads() ?? [];
+  const grouped = createMemo(() => groupCodeThreads(projects() ?? [], allThreads()));
 
   // Auto-select the most recent code thread when entering the Code tab.
   createEffect(
@@ -74,12 +68,10 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
     return pid ? allThreads().find((t) => t._id === pid) : undefined;
   });
 
-  const childThreads = createMemo(() => {
-    const id = currentThread()?._id;
-    if (!id) return [];
-    return allThreads()
-      .filter((t) => t.parentThreadId === id)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+  // A delegated task's Open (ai's Delegated rows, drawn in this page's messages) shows its child
+  // thread here when Code lists it, instead of only in chat.
+  onShowThread((threadId) => {
+    if (allThreads().some((thread) => thread._id === threadId)) activeCodeThread.set(threadId);
   });
 
   usePageTitle(() => currentThread()?.title ?? (newProject() ? `New thread · ${newProject()!.name}` : "Code"));
@@ -95,7 +87,7 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
         setDraft("");
         return;
       }
-      const messageId = await client.mutation(chatApi.messages.post, { threadId: thread._id, text: trimmed });
+      const messageId = await postMessage({ threadId: thread._id, text: trimmed });
       setDraft("");
       const folder = await resolveFolder(client, thread._id);
       announceSent({ threadId: thread._id, messageId, text: trimmed, folder, first: false });
@@ -115,16 +107,14 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
     setSending(true);
     setSendError(undefined);
     try {
-      const started = await client.mutation(chatApi.threads.start, {
-        text: trimmed,
-        folder: { kind: "chosen", path: primary },
-      });
-      for (const extra of proj.repos.slice(1)) {
-        await client.mutation(api["repo-data"].attach, { threadId: started.threadId, path: extra }).catch(() => {});
-      }
+      const started = await startLocalThread(client, trimmed, primary);
       setDraft("");
       setNewProject(undefined);
       activeCodeThread.set(started.threadId);
+      if ("warning" in started && started.warning) throw new Error(started.warning);
+      for (const extra of proj.repos.slice(1)) {
+        await attachRepo({ threadId: started.threadId, path: extra });
+      }
       openReview(started.threadId);
       const folder = await resolveFolder(client, started.threadId);
       announceSent({
@@ -156,7 +146,7 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
     <>
       <Region.Sidebar>
         <CodeSidebar
-          projects={projects.data() ?? []}
+          projects={projects() ?? []}
           threads={allThreads()}
           currentThreadId={activeCodeThread()}
           onSelectThread={(threadId) => {
@@ -170,7 +160,7 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
             setNewProject(group);
           }}
           onCreateProject={async (input) => {
-            const res = await client.mutation(api.projects.create, input);
+            const res = await createProject(input);
             if (isFailure(res)) throw new Error("Could not create project.");
           }}
         />
@@ -253,13 +243,11 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
           {(thread) => (
             <CodeThreadStage
               thread={thread()}
-              childThreads={childThreads()}
               currentUserName={caller.data()?.user.name}
               draft={draft()}
               sending={sending()}
               sendError={sendError()}
               onDraft={setDraft}
-              onSelectThread={(id) => activeCodeThread.set(id)}
               onSend={(text, intent) => sendInExisting(text, intent)}
             />
           )}
@@ -271,58 +259,27 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
 
 function CodeThreadStage(props: {
   readonly thread: Thread;
-  readonly childThreads: readonly Thread[];
   readonly currentUserName?: string;
   readonly draft: string;
   readonly sending: boolean;
   readonly sendError?: string;
   readonly onDraft: (text: string) => void;
-  readonly onSelectThread: (id: Id<"threads">) => void;
   readonly onSend: (text: string, intent?: DraftIntent) => Promise<void>;
 }): JSX.Element {
-  const client = useClient();
-  const messages = useQuery(client, chatApi.messages.list, () => ({ threadId: props.thread._id }));
+  const messages = useQuery(messageApi.list, () => ({ threadId: props.thread._id }));
 
   return (
     <div class="relative flex min-h-0 flex-1 flex-col">
       <ScrollArea class="min-h-0 flex-1">
         <div class="flex flex-1 flex-col items-center px-8">
           <div class="mt-auto flex w-full max-w-thread flex-col pt-6 pb-6">
-            <Show when={props.childThreads.length > 0}>
-              <div
-                data-part="spawned-agents-block"
-                class="mb-6 flex flex-col overflow-hidden rounded-md border border-edge-soft surface-tray"
-              >
-                <div class="flex h-8 items-center justify-between border-b border-edge-soft px-3">
-                  <span class="text-label font-medium text-ink-2">
-                    Spawned {props.childThreads.length} {props.childThreads.length === 1 ? "agent" : "agents"}
-                  </span>
-                </div>
-                <For each={props.childThreads} keyed={(c) => c._id}>
-                  {(child) => (
-                    <button
-                      type="button"
-                      onClick={() => props.onSelectThread(child()._id)}
-                      class="flex h-9 items-center justify-between gap-2 border-b border-edge-soft px-3 text-left last:border-b-0 hover:bg-hover"
-                    >
-                      <div class="flex min-w-0 items-center gap-2">
-                        <StatusIcon status="done" />
-                        <span class="truncate text-row text-ink">{child().title}</span>
-                      </div>
-                      <span class="shrink-0 text-label text-ink-3">Open →</span>
-                    </button>
-                  )}
-                </For>
-              </div>
-            </Show>
-
-            <For each={messages.data() ?? []} keyed={(row) => row._id}>
+            <For each={messages() ?? []} keyed={(row) => row._id}>
               {(row, index) => (
                 <Message
                   message={row()}
                   threadId={props.thread._id}
-                  next={(messages.data() ?? [])[index() + 1]}
-                  isLast={index() === (messages.data() ?? []).length - 1}
+                  next={(messages() ?? [])[index() + 1]}
+                  isLast={index() === (messages() ?? []).length - 1}
                   currentUserName={props.currentUserName}
                   onInlineComment={(entry) => props.onSend(formatQuoteComment(entry))}
                 />

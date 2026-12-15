@@ -1,4 +1,4 @@
-import { defineSchema, defineTable, v } from "@tokamaq/sdk";
+import { schema, table, t, v } from "@tokamaq/sdk";
 import { tables } from "plugin:chat/tables";
 
 /**
@@ -8,29 +8,31 @@ import { tables } from "plugin:chat/tables";
  * Every row carries `owner`, the member who made it: a profile is one
  * person's, and every function reads and writes only the caller's rows.
  */
-export default defineSchema({
-  threadProfiles: defineTable({
-    thread: v.ref(tables.threads),
+export default schema({
+  threadProfiles: table({
+    thread: t.ref(tables.threads),
     profile: v.id("profiles"),
     owner: v.string(),
   })
-    .unique("by_thread", ["thread"])
-    .index("by_profile", ["profile"]),
-  lastProfiles: defineTable({
+    .unique("by_thread", (f) => [f.thread])
+    .index("by_profile", (f) => [f.profile])
+    .server(),
+  lastProfiles: table({
     owner: v.string(),
     profile: v.id("profiles"),
-  }).unique("by_owner", ["owner"]),
+  })
+    .unique("by_owner", (f) => [f.owner])
+    .server(),
   /** A named set of the person's subscriptions, in the order they are used (fill first). */
-  profiles: defineTable({
+  profiles: table({
     owner: v.string(),
     name: v.string(),
     /** One to four letters or digits, stored upper case, unique for the owner ("PERS"). */
     code: v.string(),
     /**
      * The subscriptions, first used first. Each `subscription` is the id of an
-     * `agent-proxy` subscription as a plain string: there is no typed ref to
-     * another plugin's row yet (`v.ref`, Plugin API v2), so nothing deletes an
-     * entry when its subscription goes. Readers hide entries whose subscription
+     * `agent-proxy` subscription as a stable external key. It is allowed to outlive
+     * a temporarily hidden subscription. Readers hide entries whose subscription
      * `agent-proxy` does not list right now; only `forgetSubscription` deletes
      * them (`profiles.ts`). Stored as `subscriptionKey` gives it. An object per
      * entry, so the models a profile allows from each (TKM-269) can join it.
@@ -39,6 +41,7 @@ export default defineSchema({
     createdAt: v.number(),
     set: v.optional(v.string()),
   })
-    .index("by_owner", ["owner"])
-    .unique("by_owner_code", ["owner", "code"]),
+    .index("by_owner", (f) => [f.owner])
+    .unique("by_owner_code", (f) => [f.owner, f.code])
+    .server(),
 });

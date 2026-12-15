@@ -5,7 +5,7 @@ import * as chat from "plugin:chat/client";
 import { api } from "../server/_generated/api";
 import { lastOfTurn, oneAtATime, turnChanged, turnOf } from "./lib/changes";
 import { tryOpenPathFromChat } from "./lib/files-state";
-import { onRunner, rememberClient, runnerMissing, watchRunnerFocus } from "./lib/runner";
+import { onRunner, rememberClient, runnerCache, runnerMissing, useRunnerEpoch, watchRunnerFocus } from "./lib/runner";
 import { ChangeCard } from "./ui/change-card";
 import { WorktreeChoice } from "./ui/worktree-choice";
 import { BranchChip, ReviewPanelMount, ReviewToggle } from "./ui/thread-header";
@@ -21,24 +21,26 @@ export { Code } from "./pages/code";
  * whenever the thread's messages change, and running a caller action for every
  * reply each time floods the connection until the server closes it.
  */
-const notices = new Map<string, Promise<ResultOf<typeof api.notices.forTurn>>>();
+const noticesFor = runnerCache(() => new Map<string, Promise<ResultOf<typeof api.notices.forTurn>>>());
 
 function SnapshotNotice(props: chat.MessageProps) {
   const client = useClient();
   rememberClient(client);
+  const epoch = useRunnerEpoch(client);
   const [notice, setNotice] = createSignal<Exclude<ResultOf<typeof api.notices.forTurn>, MachineFailure>>(
     null,
     { ownedWrite: true },
   );
   createEffect(
     // A string, so a fresh message object for the same reply does not ask again.
-    () => (runnerMissing(client) ? undefined : `${props.threadId}\n${props.message._id}`),
+    () => (runnerMissing(client) ? undefined : `${props.threadId}\n${props.message._id}\n${epoch()}`),
     (key) => {
       setNotice(null);
       if (!key) return;
 
       const [threadId, replyId] = key.split("\n") as [Id<"threads">, string];
       let active = true;
+      const notices = noticesFor(client);
       let asked = notices.get(key);
       if (!asked) {
         const turn = turnOf(client, threadId, replyId);
@@ -52,6 +54,7 @@ function SnapshotNotice(props: chat.MessageProps) {
             : null,
         );
         notices.set(key, asked);
+        if (notices.size > 256) notices.delete(notices.keys().next().value!);
         // A failure, or a reply whose turn is not listed yet, is asked again by the next mount.
         const pending = asked;
         const discard = () => {
@@ -101,15 +104,15 @@ export const Notices = append(chat.find("footer"), SnapshotNotice, {
  * mounts. Once per connection; a failed prune is retried on the next mount.
  * Draws nothing.
  */
-const started = new WeakSet<object>();
+const started = new WeakMap<object, number>();
 function SnapshotCleanup() {
   const client = useClient();
   onCleanup(watchRunnerFocus(client));
   createEffect(
     () => runnerMissing(client),
     (missing) => {
-      if (missing || started.has(client)) return;
-      started.add(client);
+      if (missing || started.get(client) === client.cacheEpoch) return;
+      started.set(client, client.cacheEpoch);
       const retry = () => started.delete(client);
       void onRunner(client, () => client.action(api.hooks.prune, {})).then((result) => {
         if (isFailure(result)) retry();
@@ -123,9 +126,9 @@ export const Cleanup = attach(chat.find("Composer"), SnapshotCleanup);
 
 function WorktreeCleanup() {
   const client = useClient();
-  const pending = useQuery(client, api["worktree-data"].pending, () => ({}));
+  const pending = useQuery(api["worktree-data"].pending);
   createEffect(
-    () => !!pending.data()?.length,
+    () => !!pending()?.length,
     (queued) => {
       if (!queued) return;
       let active = true;
@@ -167,13 +170,14 @@ export const Review = before(chat.find("ThreadMenu"), ReviewToggle);
 export const Panel = attach(chat.find("Header"), ReviewPanelMount);
 
 function ChatFileLinkListener(props: { readonly threadId: Id<"threads"> }) {
+  const client = useClient();
   const onClick = (event: MouseEvent) => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     const code = target.closest("code");
     if (!code || code.closest("pre")) return;
     const text = code.textContent ?? "";
-    if (tryOpenPathFromChat(props.threadId, text)) {
+    if (tryOpenPathFromChat(client, props.threadId, text)) {
       event.preventDefault();
     }
   };

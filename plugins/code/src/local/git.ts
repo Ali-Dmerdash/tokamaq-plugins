@@ -160,6 +160,11 @@ async function lookupRepository(
   }
   if (result.code === 128 && result.err.length === 1 &&
       result.err[0] === "fatal: not a git repository (or any of the parent directories): .git") return;
+  // A plain folder on a mounted volume has a second diagnostic. Do not mask
+  // any other Git errors or force discovery into a different filesystem.
+  if (result.code === 128 && result.err.length === 2 &&
+      /^fatal: not a git repository \(or any parent up to mount point .+\)$/.test(result.err[0]!) &&
+      result.err[1] === "Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).") return;
   throw new Error(`Git could not read the repository: ${result.err.join("\n") || `exit ${result.code}`}`);
 }
 

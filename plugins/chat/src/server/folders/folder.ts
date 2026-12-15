@@ -14,9 +14,9 @@ export const isFullPath = (path: string) => /^(?:\/|~(?:\/|$)|[A-Za-z]:[\\/]|\\\
  * devices were recorded keeps belonging to its creator on every device, as it did then.
  */
 export function ownsFolder(
-  thread: { createdBy?: string; folder?: Folder; folderDevice?: string }, auth: AuthContext,
+  thread: { createdBy?: string; folder?: Folder; folderDevice?: string; linkedDevices?: string[] }, auth: AuthContext,
 ) {
   if ((thread.createdBy ?? LOCAL_USER) !== auth.user.id) return false;
-  if (thread.folder?.path === undefined) return true;
-  return thread.folderDevice === undefined || thread.folderDevice === auth.device.id;
+  return thread.folderDevice === undefined || thread.folderDevice === auth.device.id ||
+    !!thread.linkedDevices?.includes(auth.device.id);
 }

@@ -25,7 +25,8 @@ tokamaq-plugin load /absolute/path/to/<id>
 ## Structure of a plugin
 
 - \`plugin.ts\` — \`definePlugin({ id, version, depends, optional, permissions })\`
-- \`src/server/\` — queries, mutations, and actions (\`on: "caller"\` runs on the user's machine; default runs on the server). Public cross-plugin API goes in \`src/server/api.ts\`.
+- \`src/server/\` — choose placement explicitly: \`.server()\` for workspace records, \`.runner()\` for device data. Use \`runner.action\` for files, processes and credentials. Queries and mutations use only the database at their placement; keep them free of I/O.
+- Only opt into \`.runner().sync()\` for intentional publication. Keep private paths, credentials and raw commands out of those rows. The engine owns retries. Public cross-plugin API goes in \`src/server/api.ts\`.
 - \`src/client/\` — SolidJS UI components and augmentations.
 - Third-party npm packages belong in the plugin's own \`package.json\` and are bundled by the plugin compiler.
 - Public server functions are addressed as \`<plugin-id>/<file-under-src/server>:<export>\`.

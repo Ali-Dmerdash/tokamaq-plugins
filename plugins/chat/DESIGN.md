@@ -54,6 +54,17 @@ message omit control and bidirectional formatting characters. The branch chip an
 menu keep their places in the header. The child uses the ordinary timeline
 and composer and can be continued after its first turn.
 
+A delegated child's first prompt was written by the parent agent, so it is
+signed by it: the message stores `delegatedBy` (`agent:<id>` and the agent's
+name as its reply header shows it, set only through `threads:startTask`), and
+its header reads "Gemini 4 Neon · delegated" in mono with no avatar; `ai` adds
+the agent's mark in front. The person stays its author, so turns and
+permissions work as before. In a fresh agent session's history the prompt is
+named "Gemini 4 Neon (delegated for Sam)".
+
+`showThread` opens a thread in chat and tells pages that follow it through
+`onShowThread`; Code's page opens its own child threads this way.
+
 ## Parts it offers
 
 The compiler generates a typed `find` function in `plugin:chat/client`.
@@ -116,8 +127,10 @@ Chat fills the shell's `Region.Sidebar` (thread list) and `Region.Header`
   [AI Profiles](../ai-profiles/DESIGN.md) for picked, unpicked, unavailable and no-profile
   states. The first Send stores the thread before a plugin can start a turn.
 - The message column width (`max-w-thread` 760, `px-8`) or the composer
-  column: `code` change card (full width of the column), `ai` work lines and
-  cards (`max-w-read` 560), the new thread's composer (same column on purpose).
+  column: the message text, `code` change card, `ai` work (spine, live head,
+  Delegated group, summary line) and cards all run the full 760 column, as
+  does the new thread's composer (same column on purpose; Paper "Flow · AI
+  turns & delegation (proposal)").
 - `Message` spacing (`gap-2`, `pb-12`) or the header height (`h-5`): `ai`
   reply header (also `h-5`), `ai` cards (`pt-2`, relies on the 8 px gap),
   `code` change card and notices in `footer`.

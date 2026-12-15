@@ -38,8 +38,20 @@ function endLine(message: MessageDoc): string | undefined {
 }
 
 /**
+ * Who a message is signed by: its author, or for a delegated child's first
+ * prompt the parent agent that wrote it ("Gemini 4 Neon, delegated").
+ */
+function signedBy(message: MessageDoc): string {
+  return message.delegatedBy ? `${message.delegatedBy.name}, delegated` : message.author?.name ?? "Unknown";
+}
+
+/**
  * One message (Paper "Chat v7", "Turn · user"): the `avatar`, who wrote it and
  * when, the text, and an open `footer` other plugins append to, such as a change card.
+ * A delegated child's first prompt is signed by the agent that wrote it
+ * ("Gemini 4 Neon · delegated", Paper "Flow · AI turns & delegation", Notes 04)
+ * instead of the person's avatar; `ai` adds that agent's mark.
+ * The text runs the thread column's width (760), as the composer does.
  */
 export const Message = (props: MessageProps) => {
   const [commentDraft, setCommentDraft] = createSignal<{ quote: string; initialText: string }>();
@@ -70,11 +82,20 @@ export const Message = (props: MessageProps) => {
   return (
     <article
       class="flex flex-col gap-2 pb-12"
-      aria-label={`${props.message.author?.name ?? "Unknown"} at ${timeOfDay(props.message.createdAt)}`}
+      aria-label={`${signedBy(props.message)} at ${timeOfDay(props.message.createdAt)}`}
     >
       <header data-part="header" class="flex h-5 items-center gap-2">
-        <Avatar name={props.message.author?.name ?? "?"} size={18} />
-        <span class="text-label text-ink-3">{props.message.author?.name ?? "Unknown"}</span>
+        <Show
+          when={props.message.delegatedBy}
+          fallback={
+            <>
+              <Avatar name={props.message.author?.name ?? "?"} size={18} />
+              <span class="text-label text-ink-3">{props.message.author?.name ?? "Unknown"}</span>
+            </>
+          }
+        >
+          {(by) => <span class="text-data text-ink-3">{by().name} · delegated</span>}
+        </Show>
         <time class="text-data text-ink-3" datetime={new Date(props.message.createdAt).toISOString()}>
           {timeOfDay(props.message.createdAt)}
         </time>
@@ -83,7 +104,7 @@ export const Message = (props: MessageProps) => {
         ref={(el) => (bodyEl = el)}
         data-part="body"
         class={[
-          "max-w-read text-read break-words text-ink",
+          "max-w-thread text-read break-words text-ink",
           {
             "whitespace-pre-wrap": props.message.role === "user" && !quoteComment(),
             "rounded-sm border border-dashed border-edge-strong px-3 py-2": props.message.status === "queued",

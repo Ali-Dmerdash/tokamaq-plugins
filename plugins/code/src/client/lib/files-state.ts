@@ -1,6 +1,7 @@
-import type { Id } from "@tokamaq/sdk";
+import type { Id, TokamaqClient } from "@tokamaq/sdk";
 import { state } from "@tokamaq/sdk/client";
 import type { RepoTree } from "../../server/files";
+import { runnerCache } from "./runner";
 import { openReview } from "./changes";
 
 export type OpenFileTarget = {
@@ -13,10 +14,13 @@ export type OpenFileTarget = {
 export const selectedFile = state<OpenFileTarget | undefined>(undefined);
 
 /** Latest loaded file trees per thread so clicking a path in chat can resolve it immediately. */
-const cachedTrees = new Map<Id<"threads">, readonly RepoTree[]>();
+const treesFor = runnerCache(() => new Map<Id<"threads">, readonly RepoTree[]>());
 
-export function rememberTrees(threadId: Id<"threads">, repos: readonly RepoTree[]) {
-  cachedTrees.set(threadId, repos);
+export function rememberTrees(client: TokamaqClient, threadId: Id<"threads">, repos: readonly RepoTree[]) {
+  const trees = treesFor(client);
+  trees.delete(threadId);
+  trees.set(threadId, repos);
+  if (trees.size > 8) trees.delete(trees.keys().next().value!);
 }
 
 export function openFileInPanel(target: OpenFileTarget) {
@@ -28,7 +32,7 @@ export function openFileInPanel(target: OpenFileTarget) {
  * Resolves a clicked file reference from chat (e.g. `packages/ui/src/menu.tsx`
  * or `src/client/api.tsx:42`) against the thread's attached repos and opens it.
  */
-export function tryOpenPathFromChat(threadId: Id<"threads">, raw: string): boolean {
+export function tryOpenPathFromChat(client: TokamaqClient, threadId: Id<"threads">, raw: string): boolean {
   const cleaned = raw
     .trim()
     .replace(/^['"`(]+|['"`),.;:]+$/g, "")
@@ -36,7 +40,7 @@ export function tryOpenPathFromChat(threadId: Id<"threads">, raw: string): boole
     .replace(/#L\d+(?:-L\d+)?$/, "");
   if (!cleaned || cleaned.includes(" ") || !cleaned.includes(".")) return false;
 
-  const repos = cachedTrees.get(threadId);
+  const repos = treesFor(client).get(threadId);
   if (!repos?.length) return false;
 
   for (const repo of repos) {

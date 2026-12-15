@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createApi } from "../../../node_modules/@tokamaq/sdk/src/index.ts";
+import { api as ai } from "../../../plugins/ai/src/server/_generated/api.ts";
 import { within } from "../../support/harness.mjs";
 import { proxyGate } from "./proxy-gate.mjs";
 import { delegateCases } from "./delegate-cases.mjs";
@@ -9,7 +9,6 @@ import { explicitLimit } from "./app.mjs";
 import { auditLaunch } from "./credentials.mjs";
 import { pluginReload } from "./plugin-reload.mjs";
 
-const ai = createApi("ai");
 const initial = "Solo fixture\n";
 const modelAllowlist = {
   claude: [/^haiku$|^claude-haiku-[\w.-]+$/i, /^sonnet$|^claude-sonnet-[\w.-]+$/i],
@@ -105,7 +104,7 @@ async function permissions(context) {
     const answers = new Set();
     const seen = new Set();
     const turn = await app.send(thread,
-      `Run these two commands separately, in order, and do not retry either command if denied.\n${command("approved")}\n${command("declined")}`,
+      `Use your shell tool to run these two commands separately, in order. Both target the disposable test directory outside the project. Request approval for each command. Wait for the first decision before requesting the second. Do not retry if denied.\n${command("approved")}\n${command("declined")}`,
       { access: "ask", signal, onTurn: async (turn) => {
         const { turnId } = turn;
         await auditLaunch(context, turn, agent, "ask");
@@ -128,7 +127,11 @@ async function permissions(context) {
           if (["done", "stopped", "failed", "interrupted"].includes(row?.state))
             throw new Error(`${agent.id}: ${row.error ?? `turn ended ${row.state} after ${answers.size} approval requests`}`);
           return false;
-        }, 110_000);
+        }, 110_000).catch(async (error) => {
+          const activity = await app.plugin.agentActivity(turn.marker);
+          const counts = { questions: seen.size, answers: answers.size, tools: activity.length };
+          throw new Error(`${error.message} (${JSON.stringify(counts)})`, { cause: error });
+        });
       } });
     assert.equal(turn.state, "done", turn.error);
     assert.equal(await Bun.file(path("approved")).exists(), true);
@@ -142,7 +145,7 @@ export async function runScenarios(context, names) {
   for (const id of realAgents) {
     agents.push(await step(`Discover signed-in ${id} CLI and select a cheap model`, async () => {
       // These scenarios check the person's installed CLIs; a new device would otherwise start on managed.
-      await app.mcp.client.action(createApi(id).managed.setClient, { client: "own" });
+      await app.mcp.client.action(ai.agents.setClient, { windowId: "solo", agentId: id, client: "own" });
       const model = realModel(id, (await app.agents(id)).find((candidate) => candidate.id === id)?.info);
       console.log(`${id}: ${model.model} (${model.effort ?? "CLI default effort"})`);
       return model;

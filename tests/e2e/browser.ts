@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { createServer } from "node:net";
 import { basename, join, resolve } from "node:path";
 import { buildPlugin, copyPluginSources } from "../support/build-plugins";
-import { installHookClient } from "../server/turn-functions.mjs";
+import { installHookClient, installOutputClient } from "../server/turn-functions.mjs";
 import { tokamaqDir, workspace } from "../support/paths.mjs";
 import { browserPorts } from "./ports";
 
@@ -67,6 +67,7 @@ run(process.execPath, ["app/scripts/integration-fixture.ts", "--with-fixture-sig
 const sources = join(scratch, "sources");
 await copyPluginSources(sources, ["chat", "ai"]);
 await installHookClient(sources);
+await installOutputClient(sources);
 for (const id of ["chat", "ai"]) {
   const source = join(sources, id);
   buildPlugin(source);

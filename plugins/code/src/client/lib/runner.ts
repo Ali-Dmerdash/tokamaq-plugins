@@ -1,12 +1,30 @@
 import { fail, isFailure, type MachineFailure, type TokamaqClient } from "@tokamaq/sdk";
 import { state } from "@tokamaq/sdk/client";
-import { createSignal, untrack } from "solid-js";
+import { createSignal, onCleanup, untrack } from "solid-js";
 
 /** The change-card predicate runs before a card can mount and use the client context. */
 export const windowClient = state<TokamaqClient | undefined>(undefined);
 
 export function rememberClient(client: TokamaqClient): void {
   if (untrack(windowClient) !== client) queueMicrotask(() => windowClient.set(client));
+}
+
+/** A thread id can be visible on multiple devices with different local checkouts. */
+export function runnerCache<T>(create: () => T) {
+  const values = new WeakMap<TokamaqClient, { epoch: number; value: T }>();
+  return (client: TokamaqClient): T => {
+    const current = values.get(client);
+    if (current?.epoch === client.cacheEpoch) return current.value;
+    const value = create();
+    values.set(client, { epoch: client.cacheEpoch, value });
+    return value;
+  };
+}
+
+export function useRunnerEpoch(client: TokamaqClient) {
+  const [epoch, setEpoch] = createSignal(client.cacheEpoch, { ownedWrite: true });
+  onCleanup(client.onCacheReset(() => setEpoch(client.cacheEpoch)));
+  return epoch;
 }
 
 type Availability = "unknown" | "available" | "missing";
@@ -25,16 +43,7 @@ function runnerGate() {
   return gate;
 }
 
-const runners = new WeakMap<TokamaqClient, ReturnType<typeof runnerGate>>();
-
-function gateFor(client: TokamaqClient) {
-  let gate = runners.get(client);
-  if (!gate) {
-    gate = runnerGate();
-    runners.set(client, gate);
-  }
-  return gate;
-}
+const gateFor = runnerCache(runnerGate);
 
 export function runnerMissing(client: TokamaqClient): boolean {
   return gateFor(client).missing();
