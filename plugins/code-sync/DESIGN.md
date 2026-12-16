@@ -27,7 +27,9 @@ thread with every plugin on, one artboard per state.
 A listener attached to chat's thread header watches readable version heads
 once per window and asks its Runner to catch up; it also records the base on
 the creator's device when they open a thread without a recorded remote.
-After the creator adds and pushes a remote, reopening the project lets a
+The header keeps the version slot even when Code hides the folder chip.
+The Runner resolves the creator's checkout locally; the version badge only
+needs the caller's folder status. After the creator adds and pushes a remote, reopening the project lets a
 friend choose Get the code without waiting for another turn. It draws nothing.
 
 Choose folder opens a dialog that asks for the path to an existing parent folder on this computer. The

@@ -34,7 +34,7 @@ try {
   const token = await h.ownerDevice(address, "Project owner");
   const owner = await h.connect(address, { token, local: true, attach: true, env });
   const ari = await h.signInMember(address, "Ari");
-  const member = await h.connect(address, { token: ari.key, local: true, env });
+  const member = await h.connect(address, { token: ari.key, local: true, attach: true, env });
 
   const project = await fixture("project");
   const { args, copy } = await getTheCode(owner, member, project);
@@ -194,7 +194,7 @@ async function getTheCode(owner, member, project) {
 
 async function creatorOtherDevice(address, owner, args, project) {
   const token = await h.ownerDevice(address, "Other creator device");
-  const second = await h.connect(address, { token, local: true, env });
+  const second = await h.connect(address, { token, local: true, attach: true, env });
   try {
     const [a, b] = await Promise.all([owner.query(authCaller, {}), second.query(authCaller, {})]);
     assert.equal(a.user.id, b.user.id);

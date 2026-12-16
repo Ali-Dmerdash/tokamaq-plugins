@@ -175,7 +175,8 @@ async function interruptedDownload(world, owner, ari) {
   const downloads = join(dir, "downloads");
   const driver = ari.client;
   const transfer = driver.action(sync.versions.catchUp, args);
-  const interrupted = transfer.then(() => false, () => true);
+  // An attached Runner reports its disconnect as a typed failure.
+  const interrupted = transfer.then((result) => result, (error) => error);
   const partial = await until("download file contains an incomplete pack", async () => {
     for (const name of await readdir(downloads).catch((e) => {
       if (e.code !== "ENOENT") throw e;
@@ -188,7 +189,7 @@ async function interruptedDownload(world, owner, ari) {
     }
   }, 20_000, 2);
   await h.crashRunner(driver);
-  assert.ok(await interrupted, "in-flight catch-up died with the Runner");
+  assert.deepEqual(await interrupted, { failed: true, kind: "machineLost", data: null });
   await h.quit(driver);
   await world.connect(ari);
   assert.equal((await ari.client.query(sync.copies.mine, args)).version, 0);

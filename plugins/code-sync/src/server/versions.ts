@@ -101,7 +101,7 @@ export const position = action({
     const local = await readPosition(ctx, threadId);
     const copy = await ctx.runQuery(api.copies.mine, { threadId });
     if (copy) return { version: local?.version ?? copy.version };
-    const folder = await ctx.runQuery(chat.deviceFolder, { threadId });
+    const folder = await ctx.runQuery(chat.callerFolder, { threadId });
     return folder ? { version: local?.version ?? 0 } : null;
   },
 });

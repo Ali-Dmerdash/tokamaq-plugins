@@ -42,7 +42,11 @@ async function catchUpFolder(
   if (base?.kind !== "remote") return empty;
   const copy = await ctx.runQuery(api.copies.mine, { threadId });
   folder ??= copy?.path;
-  folder ??= (await ctx.runQuery(chat.deviceFolder, { threadId })) ?? undefined;
+  if (!folder) {
+    const resolved = await ctx.runAction(chat.resolveFolder, { threadId });
+    if (isFailure(resolved)) throw new Error(NOT_CAUGHT_UP);
+    folder = resolved ?? undefined;
+  }
   if (folder) folder = folderPath(folder);
   if (!folder || !isFullLocalPath(folder)) return empty;
   if (!turnSignal && (await ctx.runQuery(ai.listTurns, { threadId })).some(({ sender, state }) =>
