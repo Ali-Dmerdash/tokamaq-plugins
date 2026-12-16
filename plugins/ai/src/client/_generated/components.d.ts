@@ -235,9 +235,9 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "header": [["ReplyHeader", P37, {"role":"group","aria":{"label":"Reply from"}}]];
   "LiveText": P44;
   "ReplyText": [["StreamingText", P37], ["SteeredBody" | "body", P37]];
-  "work": P37;
+  "work": [["ReplyWork", P37], ["SteeredBody" | "body" | "ReplyText", P65]];
   "SettledWork": P37;
-  "LiveWork": P37;
+  "LiveWork": [["ReplyWork" | "work", P37], ["SteeredBody" | "body" | "ReplyText" | "work", P65]];
   "Spine": P45;
   "Collapsible.Root": [["LiveWork" | "div", P45], ["SettledWork" | "div", P45], ["HelperRow" | "div", P55]];
   "Collapsible.Trigger": [["LiveWork" | "div" | "Collapsible.Root", P45], ["LiveWork" | "div" | "Collapsible.Root", P45], ["SettledWork" | "div" | "Collapsible.Root", P45], ["HelperRow" | "div" | "Collapsible.Root", P55]];
