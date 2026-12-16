@@ -30,7 +30,7 @@ export function SteeredBody(props: MessageProps): JSX.Element {
       <ReplyText reply={props} turnId={turn()?._id}>
         {(text) => {
           const body = createMemo(() => pieces(text()));
-          const lastSteer = createMemo(() => body().findLastIndex((part) => part.kind === "steer"));
+          const lastSteer = createMemo(() => body().map((part) => part.kind).lastIndexOf("steer"));
           const active = () => {
             const current = turn();
             return current && live(current) ? current : undefined;
