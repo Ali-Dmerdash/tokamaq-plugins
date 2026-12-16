@@ -18,6 +18,15 @@ across reconnects and restarts, separately for each account and workspace. Chat 
 the new draft and the 100 most recently edited thread drafts. Clearing a draft removes
 it; sending removes it only if its text is unchanged.
 
+## Conversation surfaces
+
+Chat and Code use the same `ThreadHeader` and `OpenThread` components. That keeps
+drafts, scrolling, title actions, comments, composer and plugin slots together.
+A plugin registers its scope with `registerThreadSurface`. Its threads and children
+leave the Chat list while it is available. If absent, Chat still shows the history.
+The scope stores an identifier, never the folder. It controls navigation, not access.
+See [App 1:1 · Code & Chat components](https://app.paper.design/file/01M71V1GDSWDYPVJ0VPPF6TVNZ/Pa1K) for the shared avatar and repository chips.
+
 ## Screens
 
 | Screen                                                             | Source                                                                    | Paper artboard               |
@@ -79,8 +88,8 @@ These are the searches used by the starter add-ons:
 | `chat.find("folderOptions")` | `ui/empty.tsx` | Code’s worktree, base branch and dirty repository choices below the folder picker. |
 | `chat.find("heading")`                 | `ui/empty.tsx`         | Agent heading when an agent is available; chat supplies the default.                             |
 | `chat.find("header")`                  | `ui/message.tsx`       | Agent reply header in place of the author line.                                                  |
-| `chat.find("body")`                    | `ui/message.tsx`       | Work lines and cards for replies, steered text when needed, and actions and an editor for the author of a queued message. |
-| `chat.find("footer")`                  | `ui/message.tsx`       | Change card and notices inside the footer.                                                       |
+| `chat.find("body")`                    | `ui/message.tsx`       | Cards for replies, steered text when needed, and actions and an editor for the author of a queued message. |
+| `chat.find("footer")`                  | `ui/message.tsx`       | AI activity after the latest message, then the change card and notices.                                                       |
 | `chat.find("status")`                  | `ui/thread-list.tsx`   | `ThreadStatusSlot` reserves the same 16 px lane before the title in Chat and Code, empty without a turn. |
 | `chat.find("detail")`                  | `ui/thread-list.tsx`   | Agent, model and optional profile code in the second line; helper rows after it.                 |
 | `chat.find("title", { in: "Header" })` | `ui/thread-header.tsx` | Branch chip after the title.                                                                     |
@@ -149,7 +158,7 @@ Large images are resized to fit the Runner message limit.
 - The thread table or `threads:start`: AI Profiles uses a typed thread reference
   and a mutation hook to inherit the last profile on the first Send.
 - The header layout (`gap-2`, chip after the title, `flex-1` before the menu):
-  `code` branch chip (`ms-2`) and layout control. If the `Header` render
+  `code` repository chips and layout control. If the `Header` render
   function changes, check the review panel mount in the shell's panel region.
 - The empty folder choices: check [Code](../code/DESIGN.md) below the choices
   for new worktree and direct folder modes; keep the agent heading above both.

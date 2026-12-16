@@ -1,10 +1,10 @@
 import { runnerFailureMessage } from "../lib/runner-failure";
-import { For, Show, createEffect, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, onCleanup } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { authCaller, isFailure, type Id, type TokamaqClient } from "@tokamaq/sdk";
 import { Region, useClient, usePageTitle, useQuery, useShortcuts, view } from "@tokamaq/sdk/client";
 import { Button, ScrollArea, StatusIcon, icons } from "@tokamaq/ui";
-import { recentFolders, startLocalThread, useThreadList } from "../lib/thread-folders";
+import { chatThreads, recentFolders, startLocalThread, useThreadList } from "../lib/thread-folders";
 import { api, type Folder, type Thread } from "../lib/api";
 import { createFollow } from "../lib/follow";
 import { chatIcon } from "../lib/icons";
@@ -22,7 +22,11 @@ export const Chat = view({ route: "/", icon: chatIcon }, () => {
   const client = useClient();
   const caller = useQuery(client, authCaller, () => ({}));
   const shortcuts = useShortcuts();
-  const threads = useThreadList(() => caller.data());
+  const all = useThreadList(() => caller.data());
+  const threads = createMemo(() => {
+    const list = all();
+    return list && chatThreads(list);
+  });
   const current = () => threads()?.find((thread) => thread._id === openThread());
   // A thread leaves the screen once it has been listed and then disappears,
   // deleted here or in another window. A thread created a moment ago may not
@@ -32,7 +36,7 @@ export const Chat = view({ route: "/", icon: chatIcon }, () => {
     () => threads(),
     (list) => {
       if (!list) return;
-      for (const thread of list) listed.add(thread._id);
+      for (const thread of all() ?? []) listed.add(thread._id);
       const id = openThread();
       if (id && listed.has(id) && !list.some((thread) => thread._id === id)) openThread.set(undefined);
     },
@@ -63,29 +67,8 @@ export const Chat = view({ route: "/", icon: chatIcon }, () => {
       <Region.Header>
         <Show when={current()}>
           {(thread) => (
-            <Header
-              thread={thread()}
-              parentTitle={threads()?.find((candidate) => candidate._id === thread().parentThreadId)?.title}
-              onRename={(title) =>
-                client.mutation(api.threads.rename, { threadId: thread()._id, title }).then(
-                  () => {},
-                  (cause: unknown) => {
-                    error.set(`Rename failed: ${errorText(cause)}`);
-                  },
-                )
-              }
-              onDelete={async () => {
-                const args = { threadId: thread()._id };
-                const deletion = await client.action(api.threads.removeLocal, args);
-                if (isFailure(deletion)) {
-                  if (deletion.kind !== "noMachine")
-                    throw new Error(runnerFailureMessage(deletion.kind, "Chat", "The Runner couldn’t delete this thread."));
-                  await client.mutation(api.threads.remove, args);
-                }
-                if (openThread() === args.threadId) openThread.set(undefined);
-                if (!isFailure(deletion) && deletion?.warning) error.set(deletion.warning);
-              }}
-            />
+            <ThreadHeader thread={thread()} parentTitle={threads()?.find((candidate) =>
+              candidate._id === thread().parentThreadId)?.title} />
           )}
         </Show>
       </Region.Header>
@@ -164,7 +147,7 @@ function NewThread(props: { client: TokamaqClient; drafts: ChatState; threads?: 
 }
 
 /** An open thread: its messages, live, above the composer. */
-function OpenThread(props: {
+export function OpenThread(props: {
   client: TokamaqClient;
   drafts: ChatState;
   threadId: Id<"threads">;
@@ -249,5 +232,37 @@ function ErrorLine(props: { extra?: string }): JSX.Element {
         </div>
       )}
     </Show>
+  );
+}
+
+
+/** The same rename, delete, folder and plugin controls in every conversation surface. */
+export function ThreadHeader(props: { thread: Thread; parentTitle?: string; hideFolder?: boolean }) {
+  const client = useClient();
+  return (
+    <Header
+      thread={props.thread}
+      hideFolder={props.hideFolder}
+      parentTitle={props.parentTitle}
+      onRename={(title) =>
+        client.mutation(api.threads.rename, { threadId: props.thread._id, title }).then(
+          () => {},
+          (cause: unknown) => {
+            error.set(`Rename failed: ${errorText(cause)}`);
+          },
+        )
+      }
+      onDelete={async () => {
+        const args = { threadId: props.thread._id };
+        const deletion = await client.action(api.threads.removeLocal, args);
+        if (isFailure(deletion)) {
+          if (deletion.kind !== "noMachine")
+            throw new Error(runnerFailureMessage(deletion.kind, "Chat", "The Runner couldn’t delete this thread."));
+          await client.mutation(api.threads.remove, args);
+        }
+        if (openThread() === args.threadId) openThread.set(undefined);
+        if (!isFailure(deletion) && deletion?.warning) error.set(deletion.warning);
+      }}
+    />
   );
 }

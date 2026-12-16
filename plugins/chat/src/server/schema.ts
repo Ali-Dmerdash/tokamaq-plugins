@@ -32,6 +32,8 @@ export default schema({
       }),
     ),
     title: v.string(),
+    // Navigation metadata only. Never store a checkout path or grant access here.
+    scope: v.optional(v.object({ surface: v.string(), projectId: v.optional(v.string()) })),
     parentThreadId: v.optional(v.id("threads")),
     // Only the Runner knows the actual path. Existing rows are checked during migration.
     folder: v.optional(v.object({ kind: v.literal("own") })),

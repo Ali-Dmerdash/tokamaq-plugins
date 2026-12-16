@@ -6,6 +6,23 @@ export type BodyPiece =
   /** A follow-up the person sent while the agent replied; `pending` until the agent took it. */
   | { readonly kind: "steer"; readonly text: string; readonly pending: boolean };
 
+type Exchange = { assistant: string; user: string; createdAt: number };
+
+/** Closed messages never move as the open assistant message grows locally. */
+export function timeline(text: string, rows: readonly Exchange[], pending: boolean): BodyPiece[] {
+  const pieces: BodyPiece[] = [];
+  let prefix = "";
+  for (const [index, row] of rows.entries()) {
+    prefix += row.assistant;
+    if (row.assistant.trim()) pieces.push({ kind: "text", text: row.assistant.trim() });
+    pieces.push({ kind: "steer", text: row.user, pending: pending && index === rows.length - 1 });
+  }
+  // Another device can receive the boundary before the corresponding stream publication.
+  const tail = text.startsWith(prefix) ? text.slice(prefix.length).trim() : "";
+  if (tail) pieces.push({ kind: "text", text: tail });
+  return pieces;
+}
+
 type Steers = Pick<Turn, "steers" | "steerOffsets" | "pendingSteer">;
 
 /** Whether a turn has a steer to draw, delivered or still on its way. */

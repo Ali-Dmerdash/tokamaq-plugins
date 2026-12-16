@@ -8,6 +8,7 @@ import { errorText } from "../lib/state";
 
 export interface HeaderProps {
   readonly thread: Thread;
+  readonly hideFolder?: boolean;
   readonly parentTitle?: string | undefined;
   readonly onRename: (title: string) => Promise<void>;
   readonly onDelete: () => Promise<void>;
@@ -43,7 +44,7 @@ export const Header = (props: HeaderProps) => {
   return (
     <div class="flex min-w-0 flex-1 items-center gap-2">
       <Icon path={glyphs.thread} class="text-ink" />
-      <div data-part="title" class="flex min-w-0 flex-col">
+      <div data-part="title" class="flex min-w-0 flex-1 flex-col">
         <div class="flex min-w-0 items-center">
           <Show
             when={renaming()}
@@ -66,8 +67,7 @@ export const Header = (props: HeaderProps) => {
           </p>
         </Show>
       </div>
-      <FolderChip path={props.thread.folder?.path} />
-      <span class="flex-1" />
+      <FolderChip path={props.hideFolder ? undefined : props.thread.folder?.path} />
       <ThreadMenu onRename={() => setRenaming(true)} onDelete={() => setDeleting(true)} />
       <DeleteDialog
         title={props.thread.title}

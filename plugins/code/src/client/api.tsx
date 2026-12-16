@@ -2,6 +2,7 @@ import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { isFailure, type Id, type MachineFailure, type ResultOf } from "@tokamaq/sdk";
 import { after, append, attach, before, useClient, useQuery } from "@tokamaq/sdk/client";
 import * as chat from "plugin:chat/client";
+import { normalizePath } from "../shared/project-groups";
 import { api } from "../server/_generated/api";
 import { lastOfTurn, oneAtATime, turnChanged, turnOf } from "./lib/changes";
 import { tryOpenPathFromChat } from "./lib/files-state";
@@ -190,3 +191,17 @@ function ChatFileLinkListener(props: { readonly threadId: Id<"threads"> }) {
 export const FileLinks = attach(chat.find("Header"), (props) => (
   <ChatFileLinkListener threadId={props.thread._id} />
 ));
+
+/** A chosen path alone does not make an old Chat thread a project thread. */
+export const ProjectThreads = attach(chat.find("ThreadList"), () => {
+  const projects = useQuery(api.projects.list);
+  onCleanup(chat.registerThreadSurface("code", (thread) => {
+    if (thread.folder?.kind !== "chosen" || thread.localFolder === "worktree") return false;
+    const path = normalizePath(thread.folderOrigin ?? thread.folder.path);
+    return projects()?.some((project) => project.repos.some((repo) => {
+      const root = normalizePath(repo);
+      return path === root || path.startsWith(root + "/") || path.startsWith(root + "\\");
+    })) ?? false;
+  }));
+  return null;
+});

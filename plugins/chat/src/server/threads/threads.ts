@@ -37,6 +37,7 @@ export const creator = query({
  */
 // Folder paths never cross the workspace boundary, even during creation.
 const startArgs = {
+  scope: v.optional(v.object({ surface: v.string(), projectId: v.optional(v.string()) })),
   text: v.string(),
   folder: v.optional(v.object({ kind: v.literal("own") })),
   localFolder: v.optional(v.union(v.literal("chosen"), v.literal("worktree"))),
@@ -54,7 +55,7 @@ export const startTask = pluginOnly(mutation({
     if (!parentId) throw new Error("A task needs a parent thread");
     const parent = await creatorsThread(ctx.db, parentId, ctx.auth.user.id, "delegate from it");
     if (parent.parentThreadId) throw new Error("A child thread cannot delegate");
-    return startThread(ctx, input, parentId, delegatedBy && {
+    return startThread(ctx, { ...input, scope: parent.scope }, parentId, delegatedBy && {
       id: delegatedBy.id.slice(0, 200), name: delegatedBy.name.replace(/\s+/g, " ").trim().slice(0, 120),
     });
   },
@@ -62,14 +63,19 @@ export const startTask = pluginOnly(mutation({
 
 async function startThread(
   { db, auth }: MutationContext<Model>,
-  { text, localFolder }: { text: string; localFolder?: "chosen" | "worktree" },
+  { text, localFolder, scope }: { text: string; scope?: { surface: string; projectId?: string }; localFolder?: "chosen" | "worktree" },
   parentThreadId?: Id<"threads">,
   delegatedBy?: { id: string; name: string },
 ) {
+  if (scope && (!/^[a-z][a-z0-9.-]{0,63}$/.test(scope.surface) ||
+      (scope.projectId !== undefined && !/^(?:[a-z][a-z0-9.-]*\/projects:)?[a-zA-Z0-9_:.-]{1,200}$/.test(scope.projectId)))) {
+    throw new Error("Invalid thread scope");
+  }
   const content = nonempty(text);
   const now = Date.now();
   const threadId = await db.insert("threads", {
     title: titleFrom(content),
+    ...(scope && { scope }),
     ...(parentThreadId && { parentThreadId }),
     folder: { kind: "own" },
     folderDevice: auth.device.id,

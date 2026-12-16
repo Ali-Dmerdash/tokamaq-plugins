@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { published } from "../../node_modules/@tokamaq/sdk/src/index.ts";
-import { steeredBody } from "../../plugins/ai/src/client/lib/steers.ts";
+import { timeline } from "../../plugins/ai/src/client/lib/steers.ts";
 import { watchQuery, within } from "../support/harness.mjs";
 
 export async function edits({ scratch, ai, chat, client, observer, cleanup }) {
@@ -62,7 +62,10 @@ export async function edits({ scratch, ai, chat, client, observer, cleanup }) {
     const text = messages[1].parts[0].text;
     if (label === "B") assert.equal(text, "edited B");
     else {
-      assert.deepEqual(steeredBody(text, replies[0]), [
+      assert.equal(replies[0].steerOffsets, undefined);
+      assert.equal(replies[0].exchanges, undefined);
+      const exchanges = await observer.query(ai.turns.exchanges, turn);
+      assert.deepEqual(timeline(text, exchanges, false), [
         { kind: "text", text: "edited A" },
         { kind: "steer", text: "verify", pending: false },
         { kind: "text", text: "test passed" },

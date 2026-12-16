@@ -24,6 +24,7 @@ export function turnControl(
   owner: string,
   cancelQuestion?: () => Promise<void>,
   cancelBefore?: () => void,
+  beforeSteer?: () => Promise<void>,
 ) {
   let steer: Steer | undefined;
   let finishing = false;
@@ -100,6 +101,8 @@ export function turnControl(
         await settleSteer(record);
         // Record before delivery so even an immediate reaction follows the
         // steer.
+        await beforeSteer?.();
+        if (agentClosed || finishing || stopRequested) return noRunningTurn(turnId);
         await record(text, "pending");
         const result = await Promise.resolve()
           .then(() => deliver(text))

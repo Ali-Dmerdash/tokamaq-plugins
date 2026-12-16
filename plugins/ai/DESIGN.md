@@ -111,7 +111,7 @@ permission questions also show the reason when the Runner cannot act.
 | Checking the agent catalog for this thread’s profile | `ui/agent-row.tsx` | `AI · checking agents` |
 | Slow start or a model list that could not load | `ui/agent-row.tsx` | `AI · agent slow to start`, `AI · models could not load` |
 | Agent picker open: one popover above the new thread's composer                                 | `ui/agent-picker.tsx`                                               | `AI · picker open`          |
-| Reply while the turn runs: the spine from the agent's mark (earlier-steps fold, last three steps, helpers), the live head (icon, verb · detail, the turn's clock, chevron to every step), two lines of live thinking while it thinks, Stop, thread status | `ui/reply-work.tsx`, `ui/steps.tsx`, `ui/turn-controls.tsx`, `ui/thread-status.tsx` | `AI · reply running` (to redraw from `Flow · AI turns & delegation (proposal)`, artboard 1) |
+| Reply while the turn runs: the work beneath the latest message (earlier-steps fold, last three steps, helpers), the live head (icon, verb · detail, the turn's clock, chevron to every step), two lines of live thinking while it thinks, Stop, thread status | `ui/reply-work.tsx`, `ui/steps.tsx`, `ui/turn-controls.tsx`, `ui/thread-status.tsx` | `AI · reply running` |
 | Reply after the turn: reply header, one summary line "Thought 14s · 6 actions · 2 delegated" with the total time, half rows per delegated task, text, tasks, plan, usage (own + delegated) | `ui/reply-header.tsx`, `ui/reply-work.tsx`, `ui/delegated.tsx`, `ui/reply-cards.tsx` | `AI · reply finished` (artboard 4) |
 | Parent reply delegating: the Delegated group on the spine, one card per run, "Waiting · on Codex 6.3 Astra" in the live head | `ui/delegated.tsx`, `ui/reply-work.tsx` | `AI · delegated tasks` (artboard 2) |
 | Thinking and every step opened from the summary line; Tasks card with its segmented bar; "Needs you" in the live head | `ui/reply-work.tsx`, `ui/reply-cards.tsx` | `AI · reply opened` (artboard 3) |
@@ -138,8 +138,7 @@ Drawn from the page "Flow · AI turns & delegation (proposal)" (Paper file
 "Tokamaq — Directions"). Every part of the work runs the thread column (760,
 `max-w-thread`), as the composer, chat's reply text and the Tasks card do.
 
-- **Spine** (running only): a 2 px `edge-soft` line in a 16 lane under the
-  reply header's mark, ending at the live head. Rows on it start 24 in: a fold
+- **Spine** (running only): a 2 px `edge-soft` line in a 16 lane below the latest message, ending at the live head. Rows on it start 24 in: a fold
   for earlier steps ("··· 3 earlier steps"), then the last three finished
   steps (`turns:replies` sends them only for a running turn). Step rows are 24
   tall: kind icon, a 64-wide past verb ("Read", "Ran"), what it touched in
@@ -287,22 +286,23 @@ All actions are in `plugins/ai/src/client/api.ts`.
 | `chat.find("body")`       | layer, while the author edits         | Queued label, inline text editor, Save and Discard inside chat's queued body                                                             | `ui/queued-message.tsx`                  | not drawn yet                                                                 |
 | `chat.find("heading")`    | layer                                | "What should Fake agent work on?" (the agent's name); otherwise chat draws its own heading                                               | `api.tsx` (keeps chat’s heading)          | `AI · new thread`                                                             |
 | `chat.find("header")`     | layer, agent replies                 | Agent mark and the model ("work" for the test agent), no time                                                                            | `ui/reply-header.tsx`                     | `AI · reply running`, `reply finished`, `reply opened`, `permission question` |
-| `chat.find("body")`       | before, agent replies                | Thinking (quiet, folded), the actions line (folded, 32 px on the hover tone, at least 360 wide), one row per helper agent                | `ui/reply-work.tsx`                       | `AI · reply running`, `reply finished`; opened in `AI · reply opened`         |
+| `chat.find("footer")`     | prepend, agent replies                | Thinking (quiet, folded), the actions line (folded, 32 px on the hover tone, at least 360 wide), one row per helper agent                | `ui/reply-work.tsx`                       | `AI · reply running`, `reply finished`; opened in `AI · reply opened`         |
 | `chat.find("body")`       | after, agent replies                 | Tasks card, plan card, usage line (left out when the agent counted 0 in and 0 out)                                                       | `ui/reply-cards.tsx`                      | `AI · reply running` (tasks), `reply finished`, `reply opened`                |
 | `chat.find("body")`       | layer, running agent reply            | Live Markdown in the same position as the final Chat message; steered replies share this source. | `ui/reply-text.tsx` | `AI · reply running` |
-| `chat.find("body")`       | layer, agent replies with steers     | The text cut where each steer arrived; between the parts "↳ Steer" (quiet label), then the person's author line and text                 | `ui/turn-steers.tsx`                      | `AI · reply steered`                                                          |
+| `chat.find("body")`       | layer, agent replies with steers     | Signed follow-ups and Markdown replies, in order                 | `ui/turn-steers.tsx`                      | `AI · reply steered`                                                          |
 | `chat.find("status")`     | prepend                              | Status icon: running, needs you (amber lock), done, failed                                                                               | `ui/thread-status.tsx`                    | `AI · reply running`, `reply finished`, `reply opened`, `permission question` |
 | `chat.find("detail")`     | append, while running or waiting     | Agent mark, model in mono, folder                                                                                                        | `ui/thread-status.tsx`                    | `AI · reply running`, `AI · permission question`                              |
 | `chat.find("detail")`     | after, while helpers run             | Half rows, one per helper agent                                                                                                          | `ui/thread-status.tsx`                    | `AI · reply running`                                                          |
 
-Where a steer goes: when it is recorded, the server keeps the length of the
-reply's stored text (`turns.steerOffsets`, parallel to `steers`). The reply
-splits its text there, trims the blank line around the split, and never
-splits inside a code fence (a steer sent inside one moves after the fence's
-closing line). A steer still on its way to the agent shows at the end of the
-text so far. Turns stored before offsets draw their steers after the text,
-in the same look. During a live turn the work row follows the newest steer,
-before the next reply text. The settled summary stays above the whole reply.
+A steer continues the same execution. Before delivery, the Runner publishes its latest
+output and the server closes the preceding assistant message. The reply reads these
+exchanges separately from the thread list. Each assistant message has a model header
+and Markdown; each follow-up is signed by the sender and marked “Sending…” until
+the provider handler accepts it. This is not a read receipt. A refused handoff
+leaves the draft in the composer. Older replies still use their original offsets.
+
+Work appears once, after the latest text and cards, before the change card. It settles
+there when the turn ends. See [App 1:1 · Code & Chat components](https://app.paper.design/file/01M71V1GDSWDYPVJ0VPPF6TVNZ/Pa1K) for the Steer component and multi-repo capture.
 Replies without steers keep chat's own body.
 
 It also turns chat's Send off with `holdSend` while the thread's agent is
@@ -355,11 +355,10 @@ the program path with the home prefix and email components obscured.
   `chat.find("header")` height; the user's header uses the same 20 px line.
 - Work lines and cards (`max-w-read` 560, `min-w-fold` 360): chat's message
   column (760) and `code`'s change card, which spans the full column.
-- The steered body (`ui/turn-steers.tsx`) repeats chat's body text style
-  (`text-read`, `whitespace-pre-wrap`, `max-w-read`) and chat's author line
-  (avatar 18, name in `text-label text-ink-3`, `h-5`); change those in chat
-  and change them here. Its pieces sit 16 apart (`gap-4`), and a steer
-  has `py-2` more on each side (24 between it and the agent's text).
+- The steered body (`ui/turn-steers.tsx`) shares Chat's Markdown and thread
+  width. Keep its author line (18 px avatar, `text-label text-ink-3`, `h-5`)
+  aligned with Chat. Messages sit 40 px apart (`gap-10`); each header sits
+  8 px above its text. A user's steer keeps literal whitespace and punctuation.
 - `ReplyCards` relies on chat's `Message` gap (8) plus its own `pt-2` for the
   16 px between text and card; changing either changes the other.
 - Status icon size (16) and the detail line: chat's `ThreadRow` lead lane

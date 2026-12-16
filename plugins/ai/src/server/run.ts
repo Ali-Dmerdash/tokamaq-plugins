@@ -193,6 +193,11 @@ async function runTurn(ctx: CallerActionContext, args: Infer<typeof turnInput>, 
     discovery.abort();
     hooks.stopBefore();
     void closeMcp();
+  }, async () => {
+    // The local output may be ahead of the server. Close the message only
+    // after publishing what the user has already seen, before provider input.
+    await writer.checkpoint();
+    await ctx.flushPublications();
   });
   // From here until the turn is settled, the server hears from this computer (liveness.ts), and
   // quitting the app asks first (working.ts). Both are released however the turn ends.
@@ -748,6 +753,7 @@ function turnWriter(ctx: CallerActionContext, turnId: Id<"turns">) {
   let broken: unknown;
   let closed = false;
   let draining = false;
+  let checkpoint: { target: number; resolve: () => void } | undefined;
   let wake: (() => void) | undefined;
   let onBroken: () => void = () => {};
   const broke = new Promise<undefined>((resolve) => (onBroken = () => resolve(undefined)));
@@ -762,14 +768,20 @@ function turnWriter(ctx: CallerActionContext, turnId: Id<"turns">) {
             broken = cause;
             onBroken();
           });
+        if (checkpoint && unsent.whole.text.length - unsent.text.length >= checkpoint.target) {
+          checkpoint.resolve();
+          checkpoint = undefined;
+        }
         // The first text is immediate. Combine follow-up tokens into one
         // transaction and wake immediately when the provider finishes.
-        if (broken === undefined && !draining) await new Promise<void>((resolve) => {
+        if (broken === undefined && !draining && !checkpoint) await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, REPORT_INTERVAL_MS);
           wake = () => { clearTimeout(timer); resolve(); };
         });
         wake = undefined;
       }
+      checkpoint?.resolve();
+      checkpoint = undefined;
       flight = undefined;
     })();
   }
@@ -826,6 +838,13 @@ function turnWriter(ctx: CallerActionContext, turnId: Id<"turns">) {
     reports,
     /** A local write failed. The transport handles transient delivery errors. */
     broke,
+    async checkpoint() {
+      if (flight) await new Promise<void>((resolve) => {
+        checkpoint = { target: unsent.whole.text.length, resolve };
+        wake?.();
+      });
+      open();
+    },
     async settled() {
       draining = true;
       wake?.();

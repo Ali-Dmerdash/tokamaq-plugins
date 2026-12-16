@@ -64,7 +64,7 @@ None.
 ## What it adds to others
 
 Chat: the footer trigger and popover on the open thread stage (after chat's
-`ScrollArea`, like Thread MCP). The optional Code plugin gets the same control in CodeThreadStage.
+`ScrollArea`, like Thread MCP). Code reuses that conversation, so the control is registered just once.
 
 ## If you change X, check Y
 

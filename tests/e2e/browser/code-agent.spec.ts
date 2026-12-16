@@ -47,6 +47,16 @@ test("Code starts an agent on the first message in a project", async ({ browser 
     await expect(page.getByRole("button", { name: /Hello/ }).getByRole("img", { name: "done" })).toBeVisible();
     await expect(page.getByText("ready with MCP", { exact: true })).toBeVisible();
 
+    expect(thread.scope?.surface).toBe("code");
+    expect(thread.scope?.projectId).toBe((await client.query(code.projects.list, {}))[0]._id);
+    await client.action(chat.folders.startLocal, { path: repo, text: "Regular chat", scope: { surface: "chat" } });
+    await page.goto("/p/chat");
+    await expect(page.getByText("Regular chat", { exact: true })).toBeVisible();
+    await expect(page.getByText("Hello", { exact: true })).toHaveCount(0);
+    await page.goto("/p/code");
+    await expect(page.getByText("ready with MCP", { exact: true })).toBeVisible();
+    await expect(page.getByText("Regular chat", { exact: true })).toHaveCount(0);
+
     // A saved message alone must not get a completion mark. It can still be followed up.
     await client.action(chat.folders.startLocal, { text: "No turn yet", path: repo });
     const unanswered = page.getByRole("button", { name: /No turn yet/ });

@@ -12,6 +12,7 @@ export type ThreadLike = {
   readonly _id: string;
   readonly title: string;
   readonly parentThreadId?: string;
+  readonly scope?: { readonly surface: string; readonly projectId?: string };
   readonly folderOrigin?: string;
   readonly folder?: { readonly kind: "chosen"; readonly path: string } | { readonly kind: "own"; readonly path?: string };
   readonly updatedAt: number;
@@ -120,12 +121,21 @@ export function groupCodeThreads<T extends ThreadLike>(
     if (t.parentThreadId && byId.has(t.parentThreadId)) continue;
 
     const folderPath = t.folder?.kind === "chosen" ? normalizePath(t.folderOrigin ?? t.folder.path) : "";
-    if (!folderPath) {
+    if (t.scope ? t.scope.surface !== "code" : !folderPath) {
       chatOnlyCount++;
       continue;
     }
 
-    let groupId = repoToGroupId.get(folderPath);
+    // Explicit membership survives a missing Runner, a moved repo and two
+    // projects sharing a checkout. Only unscoped rows need path inference.
+    const saved = t.scope?.projectId && `saved:${t.scope.projectId}`;
+    let groupId = saved ? (groupMap.has(saved) ? saved : undefined) : repoToGroupId.get(folderPath);
+    if (!groupId && (saved || !folderPath)) {
+      groupId = `detached:${saved ?? t._id}`;
+      if (!groupMap.has(groupId)) groupMap.set(groupId, {
+        id: groupId, name: "Unlinked project", badge: "–", color: "purple", repos: [], threads: [],
+      });
+    }
     if (!groupId) {
       // Check if folderPath is a subfolder of any saved project's repo.
       for (const [repo, id] of repoToGroupId) {

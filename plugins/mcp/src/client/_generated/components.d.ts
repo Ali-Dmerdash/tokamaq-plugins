@@ -68,7 +68,7 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "ServerForm": {};
   "ServerDetail": {};
   "PluginDetail": {};
-  "ThreadMcpFloating": [[never, {}], [never, {}]];
+  "ThreadMcpFloating": {};
   "section": [["Overview" | "div", P1], ["Overview" | "div", P1], ["ThreadMcpFloating" | "Region.Footer" | "div" | "thread-mcp-popover" | "ScrollArea", P24], ["ThreadMcpFloating" | "Region.Footer" | "div" | "thread-mcp-popover" | "ScrollArea", P24]];
   "h2": [["Overview" | "div" | "section", P1], ["PluginDetail" | "div" | "header", P4], ["ServerDetail" | "div" | "header", P10], ["ServerForm" | "form", P15], ["Sources" | "nav" | "ScrollArea" | "div" | "external-servers", P21], ["Sources" | "nav" | "ScrollArea" | "div" | "plugin-tools", P21]];
   "h3": [["Overview" | "div" | "section", P1], ["Overview" | "div" | "recent-calls", P1]];

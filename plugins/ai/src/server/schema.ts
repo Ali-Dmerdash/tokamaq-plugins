@@ -216,6 +216,11 @@ export default schema({
     stoppedBy: v.optional(who),
     /** Follow-up text in send order, displayed inside this turn's reply. */
     steers: v.optional(v.array(v.string())),
+    // Closed assistant messages, one per handoff, plus the pending handoff if present.
+    // The full output remains the provider/session transcript.
+    exchanges: v.optional(v.array(v.object({
+      assistant: v.string(), user: v.string(), createdAt: v.number(),
+    }))),
     /**
      * Where each steer landed in the reply's text (its length in UTF-16 units
      * when the steer was recorded), parallel to `steers`. Missing on turns whose

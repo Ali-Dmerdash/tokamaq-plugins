@@ -607,6 +607,12 @@ export const replySteers = query({
   },
 });
 
+/** Only steered replies subscribe to their closed messages. Never include these in the thread list. */
+export const exchanges = query({
+  args: { turnId: v.id("turns") },
+  handler: async (ctx, { turnId }) => (await visibleTurn(ctx, turnId))?.exchanges ?? [],
+});
+
 /** Records a follow-up inside the turn before handing it to the registered agent handler. */
 export const steer = mutation({
   args: {
@@ -621,44 +627,28 @@ export const steer = mutation({
         await update(ctx.db, turn, {
           pendingSteer: undefined,
           pendingSteerOffset: undefined,
-          ...(delivery === "delivered" && withSteer(turn, text, turn.pendingSteerOffset)),
+          ...settleExchange(turn, delivery === "delivered"),
         });
       return null;
     }
     if (turn.stoppingAt !== undefined) throw new Error("This turn is stopping");
     if (turn.pendingSteer !== undefined) throw new Error("The turn is already receiving a steer");
-    await ctx.db.patch(
-      turnId,
-      delivery === "pending"
-        ? { pendingSteer: text, pendingSteerOffset: replyLength(turn) }
-        : withSteer(turn, text, undefined),
-    );
+    const previous = turn.exchanges ?? [];
+    const closed = previous.map((entry) => entry.assistant).join("");
+    const assistant = (turn.text ?? "").slice(closed.length);
+    await ctx.db.patch(turnId, {
+      exchanges: [...previous, { assistant, user: text, createdAt: Date.now() }],
+      ...(delivery === "pending" ? { pendingSteer: text } : { steers: [...(turn.steers ?? []), text] }),
+    });
     return null;
   },
 });
 
-/**
- * How much of the reply's text is stored now. A steer is recorded as pending
- * before the agent receives it, so the text stored at that moment is all
- * written before the steer; the reply draws the steer at this point.
- */
-function replyLength(turn: Turn): number {
-  return turn.text?.length ?? 0;
-}
-
-/**
- * The turn's steers with `text` added, and where it landed in the reply's
- * text: the offset taken when it was pending, else the text stored now.
- * `steerOffsets` runs parallel to `steers`; a turn whose steers predate it
- * has none, and its reply draws them after the text.
- */
-function withSteer(turn: Turn, text: string, offset: number | undefined) {
-  const steers = [...(turn.steers ?? []), text];
-  const known = (turn.steerOffsets?.length ?? 0) === (turn.steers?.length ?? 0);
-  return {
-    steers,
-    ...(known && { steerOffsets: [...(turn.steerOffsets ?? []), offset ?? replyLength(turn)] }),
-  };
+/** A refused or interrupted handoff leaves the assistant's open message intact. */
+function settleExchange(turn: Turn, accepted: boolean) {
+  if (turn.pendingSteer === undefined) return {};
+  if (accepted) return { steers: [...(turn.steers ?? []), turn.pendingSteer] };
+  return turn.exchanges ? { exchanges: turn.exchanges.slice(0, -1) } : {};
 }
 
 /**
@@ -880,7 +870,7 @@ export const finish = mutation({
       questionToken: undefined,
       pendingSteer: undefined,
       pendingSteerOffset: undefined,
-      ...deliveredSteers(turn, acknowledgedSteer),
+      ...settleExchange(turn, acknowledgedSteer === turn.pendingSteer),
       state,
       current: undefined,
       finishedAt: Date.now(),
@@ -894,13 +884,6 @@ export const finish = mutation({
     return state;
   },
 });
-
-/** The steers with the pending one added when the agent acknowledged it; nothing changes otherwise. */
-function deliveredSteers(turn: Turn, acknowledgedSteer: string | undefined) {
-  return acknowledgedSteer !== undefined && turn.pendingSteer === acknowledgedSteer
-    ? withSteer(turn, acknowledgedSteer, turn.pendingSteerOffset)
-    : {};
-}
 
 /** Writes `changes` over the turn; a field set to undefined is removed (patch cannot remove one). */
 async function update(db: DatabaseWriter<Model>, turn: Turn, changes: Partial<Turn>) {

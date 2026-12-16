@@ -73,7 +73,7 @@ still shows the previous single-column screen and needs the same update.
 
 ## What it adds to others
 
-No screen contributions. AI opens a private MCP session for its
+The thread trigger mounts once after Chat’s conversation scroll area, shared by Chat and Code. AI opens a private MCP session for its
 agents and may add an MCP availability notice to the existing turn details.
 
 ## If you change X, check Y

@@ -45,6 +45,7 @@ else if (args[0] === "auth" && args[1] === "status") {
   send({ loggedIn: true });
 }
 else {
+  let steering = false;
   for await (const line of createInterface({ input: process.stdin })) {
     const request = JSON.parse(line);
     if (request.type === "control_request" && request.request.subtype === "initialize") {
@@ -53,6 +54,22 @@ else {
         response: { models: [{ value: "fixture", displayName: "Fixture" }] },
       } });
     } else if (request.type === "user") {
+      if (!steering && await Bun.file(join(import.meta.dirname, "hold-result")).exists()) {
+        assert.match(request.message.content, /Attached repositories for this thread:/);
+        assert.match(request.message.content, /- example .*\[primary\]/);
+        assert.match(request.message.content, /- plugins /);
+        steering = true;
+        send({ type: "assistant", message: { id: "first", content: [{ type: "text", text: "The **example** exports a greeting." }] } });
+        continue;
+      }
+      if (steering) {
+        assert.equal(request.message.content, "Check the plugins repository too.");
+        send({ ...request, isReplay: true });
+        send({ type: "assistant", message: { id: "second", content: [{ type: "text", text: "The **plugins** repository also exports `greeting`." }] } });
+        while (await Bun.file(join(import.meta.dirname, "hold-result")).exists()) await Bun.sleep(20);
+        send({ type: "result", subtype: "success", session_id: "steered-fixture" });
+        break;
+      }
       appendFileSync("turns.txt", "started\n");
       const index = args.indexOf("--mcp-config");
       const privateConfig = index !== -1 && (statSync(args[index + 1]).mode & 0o077) === 0;

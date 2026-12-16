@@ -20,21 +20,20 @@ const namespace = draftNamespace() ?? draftNamespace.set(crypto.randomUUID());
 export const error = state<string | undefined>(undefined);
 
 /** Pages that show threads of their own (Code's) and want to follow `showThread`. */
-const showListeners = new Set<(threadId: Id<"threads">) => void>();
+const showListeners = new Set<(threadId: Id<"threads">) => boolean | void>();
 
 /**
- * Opens a thread: in chat, and on any page that listens through
- * `onShowThread` (Code opens its own child threads this way when a
- * delegated task's Open is pressed there).
+ * An active surface can handle its own parent/child navigation without
+ * also changing the selected Chat thread.
  */
 export function showThread(threadId: Id<"threads">) {
-  openThread.set(threadId);
   error.set(undefined);
-  for (const listener of showListeners) listener(threadId);
+  for (const listener of showListeners) if (listener(threadId)) return;
+  openThread.set(threadId);
 }
 
 /** Follows `showThread` until the calling component unmounts. */
-export function onShowThread(listener: (threadId: Id<"threads">) => void): void {
+export function onShowThread(listener: (threadId: Id<"threads">) => boolean | void): void {
   showListeners.add(listener);
   onCleanup(() => showListeners.delete(listener));
 }

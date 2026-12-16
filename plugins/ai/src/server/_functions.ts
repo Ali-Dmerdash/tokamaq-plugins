@@ -14,9 +14,10 @@ export type Turn = Doc<Model, "turns">;
  */
 export type TurnView = Omit<
   Turn,
-  "replyToken" | "questionToken" | "mcpTicketHash" | "text" | "thinking" | "thinkingAt" | "sessionHome"
+  "exchanges" | "replyToken" | "questionToken" | "mcpTicketHash" | "text" | "thinking" | "thinkingAt" | "sessionHome"
   | "outputId" | "outputVersion" | "progressId" | "progressVersion"
 > & {
+  segmented?: boolean;
   hasThinking: boolean;
 };
 
@@ -62,6 +63,7 @@ export function view({
   question,
   sessionId,
   text: _text,
+  exchanges,
   thinking,
   thinkingAt: _thinkingAt,
   sessionHome: _sessionHome,
@@ -73,7 +75,7 @@ export function view({
 }: Turn, auth: AuthContext): TurnView {
   const sender = isSendersDevice(turn, auth);
   return {
-    ...turn, hasThinking: Boolean(thinking),
+    ...turn, ...(exchanges?.length && { segmented: true }), hasThinking: Boolean(thinking),
     ...(sender && question && { question }),
     ...(sender && sessionId && { sessionId }),
   };

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 import { isFailure, type AuthContext, type TokamaqClient } from "@tokamaq/sdk";
 import { useClient, useQuery } from "@tokamaq/sdk/client";
 import { api, type Thread } from "./api";
@@ -56,8 +56,27 @@ export function recentFolders(threads: readonly Thread[] | undefined) {
   return [...paths];
 }
 
-export async function startLocalThread(client: TokamaqClient, text: string, path: string) {
-  const result = await client.action(api.folders.startLocal, { text, path });
+export async function startLocalThread(client: TokamaqClient, text: string, path: string, scope: Thread["scope"] = { surface: "chat" }) {
+  const result = await client.action(api.folders.startLocal, { text, path, scope });
   if (isFailure(result)) throw new Error(runnerFailureMessage(result.kind, "Chat", "The Runner couldn’t open this folder."));
   return result;
+}
+
+// A surface claims its explicit scope and can recognize pre-scope rows.
+// If the plugin is absent, its history remains accessible in Chat.
+type Surface = { name: string; legacy: (thread: Thread) => boolean };
+const [surfaces, setSurfaces] = createSignal<Surface[]>([], { ownedWrite: true });
+
+export function registerThreadSurface(name: string, legacy: Surface["legacy"]) {
+  const entry = { name, legacy };
+  setSurfaces((list) => [...list, entry]);
+  return () => setSurfaces((list) => list.filter((item) => item !== entry));
+}
+
+export function chatThreads(threads: Thread[]) {
+  const claimed = new Set(threads.filter((thread) => surfaces().some((surface) =>
+    thread.scope ? thread.scope.surface === surface.name : surface.legacy(thread),
+  )).map((thread) => thread._id));
+  return threads.filter((thread) => !claimed.has(thread._id) &&
+    !(thread.parentThreadId && claimed.has(thread.parentThreadId)));
 }

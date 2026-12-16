@@ -1,8 +1,8 @@
 # Code
 
 Saves the Git worktree before and after each agent turn on the client that
-runs it, and shows what changed. It has no screen of its own: it adds to
-chat's header and messages and fills the shell's panel. Everything is read
+runs it, and shows what changed. The Code tab groups threads by project.
+It shares Chat’s header and messages and fills the shell's panel. Git data is read
 from the caller’s Git through caller actions. New coding threads can use a
 separate worktree and branch; Code records them for the creator’s device. Without a Runner, the change
 cards, branch chip and review controls stay hidden.
@@ -11,7 +11,7 @@ screen as the app draws it with every plugin on. Nothing is drawn on top of
 the artboards; the table under "What it adds to others" says which artboard
 shows each part.
 
-On the creator’s second device, open the shared thread in Chat and use the
+On the creator’s second device, open the thread in its original tab and use the
 same **+** (Attach repository) in its header. The first explicit selection
 becomes this device’s primary checkout. Once bound, **+** attaches extra
 repositories. Cancel leaves it unbound. The picker never copies a path from
@@ -29,6 +29,20 @@ in progress, or any refusal from Git. The notice gives the folder and branch.
 A close from elsewhere waits for the owning Runner and shows its notice in
 Chat when that Runner next processes the cleanup.
 
+## Project membership
+
+New Code threads carry `scope.surface = "code"` and the saved project ID, inherited
+by delegated threads. A missing local binding no longer removes the thread.
+With no matching project it stays readable under Unlinked project. No path is
+inferred for an unlinked project. Old, unmarked threads use their original folder
+to match a saved repository. Explicit Chat threads remain in Chat even in that repo.
+
+Code uses Chat's header and open conversation, with a parent shortcut for a child.
+Repository chips scroll inside the header so the title, Files toggle and menu stay
+available. Code omits the duplicate folder chip. Go to file sits above the viewer;
+the file tree occupies the right 192 px when the panel is at least 440 px wide.
+The modified indicator is a blue M. See [App 1:1 · Code & Chat components](https://app.paper.design/file/01M71V1GDSWDYPVJ0VPPF6TVNZ/Pa1K) for the shared instances.
+
 ## Screens
 
 | Screen                                                                                                                                                               | Source                                                                                      | Paper artboard              |
@@ -36,8 +50,8 @@ Chat when that Runner next processes the cleanup.
 | New thread with a Git folder: worktree choice, base branch and dirty repository notice | `ui/worktree-choice.tsx` | `Code · new worktree` |
 | Open thread with a missing worktree: Restore and Locate, with recovery dialogs | `ui/worktree-recovery.tsx` | `Code · worktree missing` |
 | Base: chat's open thread without this plugin (a copy of `Chat · open thread`)                                                                                        | `plugins/chat`                                                                              | `Base · Chat · open thread` |
-| Dedicated **Code** rail tab with Projects-with-badges sidebar (`[TK]` badge, repo count, inline `+`, rounded tree connectors, two-line agent summary + hover popover) and child-thread back chip; delegated tasks show only in the parent reply's work (ai's Delegated group), whose Open switches this page to the child thread | `plugins/code/src/client/pages/code.tsx`, `ui/code-sidebar.tsx`, `shared/project-groups.ts`, `server/projects.ts` | `Flow · Code workspace + multi-harness` (`Code workspace · projects with badges`) |
-| Multi-repo header chips (`+` to attach repos) and the **Files** panel (collapsible multi-repo tree with Go to file + amber modified dots, read-only syntax-highlighted file viewer with amber changed-line gutters, click-to-open from chat, and highlight-and-type inline commenting) | `plugins/code/src/client/ui/files-panel.tsx`, `ui/thread-header.tsx`, `lib/syntax.ts`, `lib/files-state.ts` | `Flow · Multi-repo Code + Thread MCP` (`Code view · Files`) |
+| Dedicated **Code** rail tab with Projects-with-badges sidebar (`[TK]` badge, repo count, inline `+`, rounded tree connectors, agent summary and click-to-open child menu) and child-thread back chip; delegated tasks show only in the parent reply's work (ai's Delegated group), whose Open switches this page to the child thread | `plugins/code/src/client/pages/code.tsx`, `ui/code-sidebar.tsx`, `shared/project-groups.ts`, `server/projects.ts` | `Flow · Code workspace + multi-harness` (`Code workspace · projects with badges`) |
+| Multi-repo header chips (`+` to attach repos) and the **Files** panel (collapsible multi-repo tree with Go to file + blue M marks, read-only syntax-highlighted file viewer with blue changed-line gutters, click-to-open from chat, and highlight-and-type inline comments or Quote in chat) | `plugins/code/src/client/ui/files-panel.tsx`, `ui/thread-header.tsx`, `lib/syntax.ts`, `lib/files-state.ts` | `Flow · Multi-repo Code + Thread MCP` (`Code view · Files`) |
 
 Not drawn yet: "Started tracking · 12 files", a binary-only change, the
 panel's notes ("Reading the changes…", "No turn in this thread has changed
@@ -62,7 +76,7 @@ All actions are in `plugins/code/src/client/api.tsx`.
 | `chat.find("folderOptions")` | append | Worktree mode and base branch for a new Git thread | `ui/worktree-choice.tsx` | `Code · new worktree` |
 | `chat.find("title", { in: "Header" })` | after                                           | Branch chip (mono, branch icon), read every 3 s while visible; missing worktrees offer recovery                 | `ui/thread-header.tsx` (`BranchChip`)                              | `Code · review panel`; also every `AI · reply` artboard                                |
 | `chat.find("ThreadMenu")`              | before                                          | Layout control: "Thread only" / "Review panel" on a tray, pressed half lifted | `ui/thread-header.tsx` (`ReviewToggle`)                            | `Code · review panel` ("Review panel" pressed); `AI · reply` artboards ("Thread only") |
-| `chat.find("Header")`                  | attach                                          | Mounts the review panel into the shell's `Region.Panel`                       | `ui/thread-header.tsx` (`ReviewPanelMount`), `ui/review-panel.tsx` | `Code · review panel`, `Shell · frame`                                                 |
+| `chat.find("Header")`                  | attach                                          | Mounts the review panel into the shell's `Region.Panel`                       | `ui/thread-header.tsx` (`ReviewPanelMount`), `ui/files-panel.tsx` | `Code · review panel`, `Shell · frame`                                                 |
 | `chat.find("footer")`                  | append, last reply of a turn that changed files | Change card: file icon, "1 file" / "3 files", +7 −11, "open in review ›"      | `ui/change-card.tsx`                                               | `Code · review panel`, `AI · reply finished`                                           |
 | `chat.find("footer")`                  | append, finished agent replies                  | Notices: skipped files over 100 MB, the hook warning                           | `api.tsx` (`SnapshotNotice`)                                       | not drawn yet                                                                          |
 | `chat.find("Composer")`                | attach                                          | Nothing drawn: prunes snapshot refs of deleted threads once per connection    | `api.tsx` (`SnapshotCleanup`)                                      | none                                                                                   |
@@ -72,7 +86,7 @@ and number a reply's turn ("Turn 2").
 
 The project sidebar uses Chat's `ThreadStatusSlot`. A saved message alone has
 no icon. AI supplies the same live running, waiting, done or failed icon as in
-Chat. See the two rows in “Code · review panel”.
+Chat. See “Code · review panel”.
 
 ## If you change X, check Y
 
@@ -84,14 +98,14 @@ Chat. See the two rows in “Code · review panel”.
 - The worktree choice follows the folder rows in [Chat](../chat/DESIGN.md). Check
   direct and worktree modes, the singular dirty notice, a selected subfolder,
   and the empty heading added by AI.
-- The branch chip (`ms-2` after the title) or the layout control: chat's
-  header (`gap-2`, the title truncates, the folder chip follows the title).
+- The repository chips or the layout control: chat's
+  header (`gap-2`, the title truncates, the folder chip only appears in Chat).
   Chat's own folder chip uses the same `Chip mono` look; keep them alike.
   With a switched branch or detached HEAD, check that the chip still leaves room
   for the title. In the missing state check space for Restore and Locate alongside
   [Code Sync](../code-sync/DESIGN.md)’s version chip.
-- The review panel's header (`h-12`, `ps-4 pe-2`): the shell's page header
-  is also `h-12 ps-4 pe-2`, so the two lines sit level.
+- The Files panel: keep the search field and the tree heading level. When
+  the tree hides, keep the close button beside search.
 - Diff colours (`added`, `removed`, `diff-added`, `diff-removed`) and
   `text-code`: tokens in `packages/ui/src/theme.css`; light theme values too.
 - The skipped-files list in `SnapshotNotice` (its unnamed `div`): [Code
@@ -104,7 +118,7 @@ Chat. See the two rows in “Code · review panel”.
 
 ## Primitives used
 
-`Button`, `Chip`, `Dialog`, `Input`, `FileName`, `Icon`, `Row` (`as="button" variant="card"` for the change card), `ScrollArea`; `Region.Panel` from the SDK.
+`Button`, `Chip`, `Command`, `Kbd`, `Menu`, `StatusIcon`, `Dialog`, `Input`, `FileName`, `Icon`, `Row` (`as="button" variant="card"` for the change card), `ScrollArea`; `Region.Panel` from the SDK.
 
 ## Open questions
 

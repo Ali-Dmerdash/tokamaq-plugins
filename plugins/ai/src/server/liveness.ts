@@ -187,6 +187,7 @@ async function interrupt(ctx: MutationContext<Model>, turn: Turn, now: number, r
   } = turn;
   await ctx.db.replace(_id, {
     ...rest,
+    ...(_steer !== undefined && turn.exchanges && { exchanges: turn.exchanges.slice(0, -1) }),
     ...(stopped ? { state: "stopped" as const } : { state: "interrupted" as const, error: reason }),
     finishedAt: now,
   });

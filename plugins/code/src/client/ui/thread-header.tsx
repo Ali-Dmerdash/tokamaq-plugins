@@ -84,36 +84,17 @@ export function BranchChip(props: HeaderProps): JSX.Element {
   const primaryRepo = () => resolved().find((r) => r.primary);
 
   return (
-    <div class="ms-2 flex shrink-0 items-center gap-1">
-      <Show when={primaryBranch() || primaryRepo()}>
-        <Chip
-          mono
-          icon={branchIcon}
-          label={primaryRepo() ? `${primaryRepo()!.name}${primaryBranch() ? ` · ${primaryBranch()}` : ""}` : `Branch ${primaryBranch()}`}
-          class="shrink-0"
-        >
-          {primaryRepo()
-            ? `${primaryRepo()!.name}${primaryBranch() ? ` · ${primaryBranch()}` : ""}`
-            : primaryBranch()}
-        </Chip>
-      </Show>
-
-      <For each={extras()} keyed={(repo) => repo.path}>
-        {(repo) => (
-          <span class="group inline-flex items-center gap-1 rounded-sm border border-edge-soft surface-chip px-2 py-[2px] font-mono text-data text-ink-2">
-            <span>{repo().name}{repo().branch ? ` · ${repo().branch}` : ""}</span>
-            <button
-              type="button"
-              aria-label={`Detach ${repo().name}`}
-              onClick={() => void detachRepo(repo().path)}
-              class="text-ink-3 transition-colors hover:text-ink"
-            >
-              ×
-            </button>
-          </span>
-        )}
-      </For>
-
+    <div class="flex min-w-0 max-w-[48%] items-center gap-1">
+      <div class="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+        <Show when={primaryBranch() || primaryRepo()}>
+          <RepositoryChip name={primaryRepo()?.name} branch={primaryBranch()} />
+        </Show>
+        <For each={extras()} keyed={(repo) => repo.path}>
+          {(repo) => (
+            <RepositoryChip name={repo().name} branch={repo().branch} onDetach={() => void detachRepo(repo().path)} />
+          )}
+        </For>
+      </div>
       <Show when={canBind() || props.thread.folder?.kind === "chosen" || primaryBranch()}>
         <Button
           variant="ghost"
@@ -128,6 +109,24 @@ export function BranchChip(props: HeaderProps): JSX.Element {
         {(threadId) => <WorktreeRecovery threadId={threadId} />}
       </Show>
     </div>
+  );
+}
+
+/** One repository in the header. Only secondary checkouts can be detached. */
+export function RepositoryChip(props: { name?: string; branch?: string | null; onDetach?: () => void }): JSX.Element {
+  const title = () => [props.name, props.branch].filter(Boolean).join(" · ");
+  return (
+    <Show when={props.onDetach} fallback={
+      <Chip mono icon={branchIcon} label={props.name ? title() : `Branch ${props.branch}`} class="shrink-0">
+        {title()}
+      </Chip>
+    }>
+      <span class="inline-flex h-8 shrink-0 items-center gap-1 rounded-sm bg-chip px-2 font-mono text-data whitespace-nowrap text-ink-2">
+        <span>{title()}</span>
+        <button type="button" aria-label={`Detach ${props.name}`} onClick={props.onDetach}
+          class="text-ink-3 transition-colors hover:text-ink">×</button>
+      </span>
+    </Show>
   );
 }
 
@@ -181,7 +180,7 @@ export function ReviewPanelMount(props: HeaderProps): JSX.Element {
   return (
     <Show when={available() && review()?.threadId === props.thread._id}>
       <Region.Panel>
-        <FilesPanel threadId={props.thread._id} />
+        <FilesPanel threadId={props.thread._id} repositories={JSON.stringify(extraRepos()?.map((repo) => repo.path) ?? [])} />
       </Region.Panel>
     </Show>
   );

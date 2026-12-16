@@ -72,7 +72,7 @@ async function submit(
       if (!(await client.query(api.turns.pending, { threadId }))) return false;
       throw new Error("This turn is running in another window or is ending.");
     }
-    if (result.error) notice.set(`The agent could not receive the steer: ${result.error}`);
+    if (result.error) throw new Error(`The agent could not receive the steer: ${result.error}`);
   } else await enqueueTurn(client, threadId, text);
   return true;
 }

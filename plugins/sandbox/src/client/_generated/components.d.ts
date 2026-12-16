@@ -9,7 +9,7 @@ type P4 = Extract<NonNullable<{ threadId: string; settings: () => void }>, objec
 type P5 = Extract<NonNullable<P4 & { readonly $row: { readonly item: () => { id: string; name: string; available: boolean; }; readonly index: () => number } }>, object>;
 export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "ThreadSandboxFloating": P1;
-  "Launcher": [[never, {}], [never, {}]];
+  "Launcher": {};
   "ScrollArea": [["Sandboxes", {}], ["ThreadSandboxFloating" | "Region.Footer" | "div" | "thread-sandbox-popover", P4]];
   "main": {};
   "section": [["Sandboxes" | "ScrollArea" | "main", {}], ["Sandboxes" | "ScrollArea" | "main", {}]];

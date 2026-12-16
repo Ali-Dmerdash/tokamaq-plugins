@@ -1,7 +1,6 @@
 import { Match, Show, Switch as Choose, createSignal } from "solid-js";
 import { after, view } from "@tokamaq/sdk/client";
 import * as chat from "plugin:chat/client";
-import * as code from "plugin:code/client";
 import { Button, ScrollArea, Switch } from "@tokamaq/ui";
 import { createController } from "./controller";
 import { Overview } from "./overview";
@@ -91,8 +90,4 @@ export const Settings = view({ route: "/", title: "MCP", icon: MCP_ICON }, () =>
 
 export const ThreadMcp = after(chat.find("ScrollArea"), (props) => (
   <ThreadMcpFloating threadId={props.threadId} />
-));
-
-export const CodeThreadMcp = after(code.find("ScrollArea", { in: "CodeThreadStage" }), (props) => (
-  <ThreadMcpFloating threadId={props.thread._id} />
 ));

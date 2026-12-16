@@ -1,28 +1,24 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
-import type { JSX } from "@solidjs/web";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import { authCaller, isFailure, type Id } from "@tokamaq/sdk";
 import { Region, state, useClient, usePageTitle, useQuery, useMutation, view } from "@tokamaq/sdk/client";
-import { Button, Icon, ScrollArea, icons } from "@tokamaq/ui";
+import { Icon } from "@tokamaq/ui";
 import {
   Composer,
-  Message,
+  OpenThread,
+  ThreadHeader,
+  createChatState,
+  showNotice,
   announceSent,
-  formatQuoteComment,
   onShowThread,
   resolveFolder,
-  submitDraft,
-  type DraftIntent,
-  messageApi,
   startLocalThread,
   useThreadList,
   type Thread,
 } from "plugin:chat/client";
 import { api } from "../../server/_generated/api";
 import { groupCodeThreads, type ProjectGroup } from "../../shared/project-groups";
-import { openReview, review } from "../lib/changes";
+import { openReview } from "../lib/changes";
 import { CodeSidebar } from "../ui/code-sidebar";
-import { FilesPanel } from "../ui/files-panel";
-import { BranchChip, ReviewToggle } from "../ui/thread-header";
 
 const CODE_TAB_ICON =
   "M24 12L18.3431 17.6569L16.9289 16.2426L21.1716 12L16.9289 7.75736L18.3431 6.34315L24 12ZM2.82843 12L7.07107 16.2426L5.65685 17.6569L0 12L5.65685 6.34315L7.07107 7.75736L2.82843 12ZM9.78845 21H7.66009L14.2116 3H16.3399L9.78845 21Z";
@@ -39,8 +35,9 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
   const projects = useQuery(api.projects.list);
   const createProject = useMutation(api.projects.create);
   const attachRepo = useMutation(api["repo-data"].attach);
-  const postMessage = useMutation(messageApi.post);
-  const [draft, setDraft] = createSignal("");
+  const [projectDrafts, setProjectDrafts] = createSignal<Record<string, string>>({});
+  const draft = () => projectDrafts()[newProject()?.id ?? ""] ?? "";
+  const setDraft = (id: string, value: string) => setProjectDrafts((all) => ({ ...all, [id]: value }));
   const [sending, setSending] = createSignal(false);
   const [newProject, setNewProject] = createSignal<ProjectGroup<Thread> | undefined>(undefined);
   const [sendError, setSendError] = createSignal<string>();
@@ -48,20 +45,24 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
   const allThreads = () => threads() ?? [];
   const grouped = createMemo(() => groupCodeThreads(projects() ?? [], allThreads()));
 
-  // Auto-select the most recent code thread when entering the Code tab.
+  const members = createMemo(() => {
+    const map = new Map<string, Thread>();
+    for (const group of grouped().groups) for (const { thread, children } of group.threads) {
+      map.set(thread._id, thread);
+      for (const child of children) map.set(child._id, child);
+    }
+    return map;
+  });
+  const currentThread = createMemo(() => members().get(activeCodeThread() ?? ""));
+  // Bindings can arrive after the project list without changing the number of groups.
   createEffect(
-    () => `${activeCodeThread() ?? ""}:${newProject()?.id ?? ""}:${grouped().groups.length}`,
-    () => {
-      if (activeCodeThread() || newProject()) return;
-      const first = grouped().groups[0]?.threads[0]?.thread._id;
-      if (first) activeCodeThread.set(first as Id<"threads">);
+    () => [members(), activeCodeThread(), newProject(), sending()] as const,
+    ([list, selected, composing, busy]) => {
+      if (busy || composing || (selected && list.has(selected))) return;
+      const first = list.values().next().value?._id;
+      if (first !== selected) activeCodeThread.set(first);
     },
   );
-
-  const currentThread = createMemo(() => {
-    const id = activeCodeThread();
-    return id ? allThreads().find((t) => t._id === id) : undefined;
-  });
 
   const parentThread = createMemo(() => {
     const pid = currentThread()?.parentThreadId;
@@ -71,32 +72,13 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
   // A delegated task's Open (ai's Delegated rows, drawn in this page's messages) shows its child
   // thread here when Code lists it, instead of only in chat.
   onShowThread((threadId) => {
-    if (allThreads().some((thread) => thread._id === threadId)) activeCodeThread.set(threadId);
+    if (!members().has(threadId)) return false;
+    setNewProject(undefined);
+    activeCodeThread.set(threadId);
+    return true;
   });
 
   usePageTitle(() => currentThread()?.title ?? (newProject() ? `New thread · ${newProject()!.name}` : "Code"));
-
-  async function sendInExisting(text: string, intent: DraftIntent = "steer") {
-    const thread = currentThread();
-    const trimmed = text.trim();
-    if (!thread || !trimmed || sending()) return;
-    setSending(true);
-    setSendError(undefined);
-    try {
-      if (await submitDraft({ threadId: thread._id, text: trimmed, intent })) {
-        setDraft("");
-        return;
-      }
-      const messageId = await postMessage({ threadId: thread._id, text: trimmed });
-      setDraft("");
-      const folder = await resolveFolder(client, thread._id);
-      announceSent({ threadId: thread._id, messageId, text: trimmed, folder, first: false });
-    } catch (err) {
-      setSendError(err instanceof Error ? err.message : "Could not send message.");
-    } finally {
-      setSending(false);
-    }
-  }
 
   async function startInProject(text: string) {
     const proj = newProject();
@@ -107,15 +89,19 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
     setSending(true);
     setSendError(undefined);
     try {
-      const started = await startLocalThread(client, trimmed, primary);
-      setDraft("");
-      setNewProject(undefined);
-      activeCodeThread.set(started.threadId);
+      const started = await startLocalThread(client, trimmed, primary, {
+        surface: "code", ...(proj.savedId && { projectId: proj.savedId }),
+      });
+      if (projectDrafts()[proj.id] === text) setDraft(proj.id, "");
+      if (newProject()?.id === proj.id) {
+        setNewProject(undefined);
+        activeCodeThread.set(started.threadId);
+      }
       if ("warning" in started && started.warning) throw new Error(started.warning);
       for (const extra of proj.repos.slice(1)) {
         await attachRepo({ threadId: started.threadId, path: extra });
       }
-      openReview(started.threadId);
+      if (activeCodeThread() === started.threadId) openReview(started.threadId);
       const folder = await resolveFolder(client, started.threadId);
       announceSent({
         threadId: started.threadId,
@@ -125,22 +111,13 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
         first: true,
       });
     } catch (err) {
-      setSendError(err instanceof Error ? err.message : "Could not start code thread.");
+      const message = err instanceof Error ? err.message : "Could not start code thread.";
+      if (newProject()) setSendError(message);
+      else showNotice(message);
     } finally {
       setSending(false);
     }
   }
-
-  const headerProps = createMemo(() => {
-    const thread = currentThread();
-    if (!thread) return undefined;
-    return {
-      thread,
-      parentTitle: parentThread()?.title,
-      onRename: async () => {},
-      onDelete: async () => {},
-    };
-  });
 
   return (
     <>
@@ -167,36 +144,26 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
       </Region.Sidebar>
 
       <Region.Header>
-        <Show when={headerProps()}>
-          {(hp) => (
+        <Show when={currentThread()}>
+          {(thread) => (
             <div class="flex min-w-0 flex-1 items-center justify-between gap-2">
-              <div class="flex min-w-0 items-center gap-2">
-                <Show when={parentThread()}>
-                  {(parent) => (
-                    <button
-                      type="button"
-                      onClick={() => activeCodeThread.set(parent()._id)}
-                      class="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm border border-edge-soft surface-chip px-2 text-label text-ink-2 transition-colors hover:text-ink"
-                    >
-                      <Icon path={ARROW_LEFT} size={12} />
-                      <span class="max-w-[160px] truncate">{parent().title}</span>
-                    </button>
-                  )}
-                </Show>
-                <span class="truncate text-row font-medium text-ink">{hp().thread.title}</span>
-                <BranchChip {...hp()} />
-              </div>
-              <ReviewToggle {...hp()} />
+              <Show when={parentThread()}>
+                {(parent) => (
+                  <button
+                    type="button"
+                    onClick={() => activeCodeThread.set(parent()._id)}
+                    class="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm border border-edge-soft surface-chip px-2 text-label text-ink-2 transition-colors hover:text-ink"
+                  >
+                    <Icon path={ARROW_LEFT} size={12} />
+                    <span class="max-w-[80px] truncate">{parent().title}</span>
+                  </button>
+                )}
+              </Show>
+              <ThreadHeader hideFolder thread={thread()} parentTitle={parentThread()?.title} />
             </div>
           )}
         </Show>
       </Region.Header>
-
-      <Show when={currentThread() && review()?.threadId === currentThread()!._id}>
-        <Region.Panel>
-          <FilesPanel threadId={currentThread()!._id} />
-        </Region.Panel>
-      </Show>
 
       <section aria-label="Code workspace" data-part="code-workspace" class="flex h-full min-h-0 flex-1 flex-col">
         <Show
@@ -231,7 +198,7 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
                       folder={proj().repos[0] ? { kind: "chosen", path: proj().repos[0]! } : undefined}
                       draft={draft()}
                       sending={sending()}
-                      onDraft={setDraft}
+                      onDraft={(value) => setDraft(proj().id, value)}
                       onSend={() => void startInProject(draft())}
                     />
                   </div>
@@ -241,69 +208,22 @@ export const Code = view({ route: "/", title: "Code", icon: CODE_TAB_ICON }, () 
           }
         >
           {(thread) => (
-            <CodeThreadStage
-              thread={thread()}
-              currentUserName={caller.data()?.user.name}
-              draft={draft()}
-              sending={sending()}
-              sendError={sendError()}
-              onDraft={setDraft}
-              onSend={(text, intent) => sendInExisting(text, intent)}
-            />
+            <Show keyed when={caller.data()?.user.id}>
+              {(memberId) => {
+                const drafts = createChatState(memberId);
+                return (
+                  <Show keyed when={thread()._id}>
+                    {(threadId) => (
+                      <OpenThread client={client} drafts={drafts} threadId={threadId}
+                        folder={thread().folder} currentUserName={caller.data()?.user.name} />
+                    )}
+                  </Show>
+                );
+              }}
+            </Show>
           )}
         </Show>
       </section>
     </>
   );
 });
-
-function CodeThreadStage(props: {
-  readonly thread: Thread;
-  readonly currentUserName?: string;
-  readonly draft: string;
-  readonly sending: boolean;
-  readonly sendError?: string;
-  readonly onDraft: (text: string) => void;
-  readonly onSend: (text: string, intent?: DraftIntent) => Promise<void>;
-}): JSX.Element {
-  const messages = useQuery(messageApi.list, () => ({ threadId: props.thread._id }));
-
-  return (
-    <div class="relative flex min-h-0 flex-1 flex-col">
-      <ScrollArea class="min-h-0 flex-1">
-        <div class="flex flex-1 flex-col items-center px-8">
-          <div class="mt-auto flex w-full max-w-thread flex-col pt-6 pb-6">
-            <For each={messages() ?? []} keyed={(row) => row._id}>
-              {(row, index) => (
-                <Message
-                  message={row()}
-                  threadId={props.thread._id}
-                  next={(messages() ?? [])[index() + 1]}
-                  isLast={index() === (messages() ?? []).length - 1}
-                  currentUserName={props.currentUserName}
-                  onInlineComment={(entry) => props.onSend(formatQuoteComment(entry))}
-                />
-              )}
-            </For>
-          </div>
-        </div>
-      </ScrollArea>
-
-      <div class="flex shrink-0 justify-center px-8 pb-4">
-        <div class="flex w-full max-w-thread flex-col gap-2">
-          <Show when={props.sendError}>
-            {(msg) => <p role="alert" class="text-label text-removed">{msg()}</p>}
-          </Show>
-          <Composer
-            threadId={props.thread._id}
-            folder={props.thread.folder}
-            draft={props.draft}
-            sending={props.sending}
-            onDraft={props.onDraft}
-            onSend={(intent) => void props.onSend(props.draft, intent)}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}

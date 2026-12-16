@@ -1,83 +1,67 @@
-import { createMemo, For, Match, Show, Switch } from "solid-js";
+import { createMemo, For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { useClient } from "@tokamaq/sdk/client";
+import { useClient, useQuery } from "@tokamaq/sdk/client";
 import { Avatar, Icon } from "@tokamaq/ui";
-import type { MessageProps } from "plugin:chat/client";
-import { LiveWork, live } from "./reply-work";
+import { Markdown, type MessageProps } from "plugin:chat/client";
+import { api } from "../../server/_generated/api";
+import { ReplyHeader } from "./reply-header";
 import { ReplyText } from "./reply-text";
 import { steerIcon } from "../lib/icons";
 import { useTurn } from "../lib/replies";
-import { steeredBody } from "../lib/steers";
+import { steeredBody, timeline, type BodyPiece } from "../lib/steers";
 
-/**
- * A steered reply's body, in place of chat's: the agent's text cut where each
- * follow-up arrived, with the follow-up drawn between the two parts as the
- * person's own message, under a quiet "Steer" label. The text pieces keep
- * chat's body text style (`plugins/chat/src/client/ui/message.tsx`), and the
- * text comes from the active reply or the finished Chat message.
- * Steers belong to the reply, even after the agent stops or the window reloads.
- */
+/** One provider turn, independently signed messages. Older replies keep their recorded boundaries. */
 export function SteeredBody(props: MessageProps): JSX.Element {
-  const client = useClient();
-  const turn = useTurn(client, props);
-  const pieces = (text: string) => {
-    const t = turn();
-    return t ? steeredBody(text, t) : [];
-  };
+  const turn = useTurn(useClient(), props);
+  function messages(pieces: Accessor<BodyPiece[]>) {
+    return (
+      <For each={pieces()} keyed={false}>
+        {(piece, index) => (
+          <Show when={piece().kind === "text"} fallback={
+            <Steer text={piece().text} pending={isPending(piece())} sender={turn()?.sender.name ?? "You"} />
+          }>
+            <section data-speaker="assistant" class="flex flex-col gap-2">
+              <ReplyHeader {...props} />
+              <Markdown text={piece().text} streaming={
+                props.message.status === "streaming" && index === pieces().length - 1
+              } />
+            </section>
+          </Show>
+        )}
+      </For>
+    );
+  }
   return (
-    <div data-part="body" class="flex max-w-read flex-col gap-4">
-      {/* By position, so streamed text updates its piece in place instead of redrawing it. */}
+    <div data-part="body" class="flex w-full max-w-thread flex-col gap-10 text-read break-words text-ink">
       <ReplyText reply={props} turnId={turn()?._id}>
-        {(text) => {
-          const body = createMemo(() => pieces(text()));
-          const lastSteer = createMemo(() => body().map((part) => part.kind).lastIndexOf("steer"));
-          const active = () => {
-            const current = turn();
-            return current && live(current) ? current : undefined;
-          };
-          return (
-            <For each={body()} keyed={false}>
-              {(piece, index) => (
-                <Switch>
-                  <Match when={piece().kind === "text"}>
-                    <div class="text-read break-words whitespace-pre-wrap text-ink">{piece().text}</div>
-                  </Match>
-                  <Match when={piece().kind === "steer"}>
-                    <Steer text={piece().text} sender={turn()?.sender.name ?? "You"} />
-                    <Show when={index === lastSteer() && active()}>
-                      {(running) => <div data-part="work"><LiveWork client={client} turn={running} /></div>}
-                    </Show>
-                  </Match>
-                </Switch>
-              )}
-            </For>
-          );
-        }}
+        {(text) => (
+          <Show when={turn()?.segmented && turn()?._id}
+            fallback={messages(createMemo(() => steeredBody(text(), turn() ?? {})))}>
+            {(id) => {
+              const rows = useQuery(api.turns.exchanges, () => ({ turnId: id() }));
+              return messages(createMemo(() => timeline(text(), rows() ?? [], turn()?.pendingSteer !== undefined)));
+            }}
+          </Show>
+        )}
       </ReplyText>
     </div>
   );
 }
 
-/**
- * One follow-up: "↳ Steer", then the person's author line and text drawn as
- * chat draws their message (avatar 18, name in `text-label`, text in
- * `text-read`). Announced as a group, "Steer from Sam".
- */
-function Steer(props: { text: string; sender: string }): JSX.Element {
+function isPending(piece: BodyPiece) {
+  return piece.kind === "steer" && piece.pending;
+}
+
+export function Steer(props: { text: string; sender: string; pending: boolean }): JSX.Element {
   return (
-    // `py-2` on the body's `gap-4`: 24 around a steer, so the person's text stands apart from the agent's.
-    <div role="group" aria-label={`Steer from ${props.sender}`} class="flex flex-col gap-2 py-2">
-      <span class="flex h-5 items-center gap-1 text-label text-ink-3">
-        <Icon path={steerIcon} size={12} />
-        Steer
-      </span>
-      <span class="flex h-5 items-center gap-2">
+    <section role="group" data-speaker="user" aria-label={`Steer from ${props.sender}`} class="flex flex-col gap-2">
+      <header class="flex h-5 items-center gap-2 text-label text-ink-3">
         <Avatar name={props.sender} size={18} />
-        <span class="text-label text-ink-3">{props.sender}</span>
-      </span>
-      <Show when={props.text}>
-        <p class="text-read break-words whitespace-pre-wrap text-ink">{props.text}</p>
-      </Show>
-    </div>
+        {props.sender}
+        <Icon path={steerIcon} size={12} />
+        <span role="status">{props.pending ? "Sending…" : "Steer"}</span>
+      </header>
+      <p class="whitespace-pre-wrap">{props.text}</p>
+    </section>
   );
 }

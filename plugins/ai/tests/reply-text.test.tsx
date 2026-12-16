@@ -9,14 +9,14 @@ import { SteeredBody } from "../src/client/ui/turn-steers";
 
 test("a live steer stays between the old and new text while the producer is ahead", async () => {
   const turnId = "ai/turns:a";
-  const turn = { _id: turnId, replyId: "reply", sender: { name: "Sam" }, steers: ["verify"], steerOffsets: [8] };
+  const turn = { _id: turnId, replyId: "reply", agent: { id: "fake", name: "Echo" }, sender: { name: "Sam" }, steers: ["verify"], segmented: true };
   const props = {
     threadId: "chat/threads:one", message: { _id: turn.replyId, status: "streaming", parts: [] },
   } as unknown as MessageProps;
   const workspace: ClientTransport = {
     query: async () => null, mutation: async () => null,
     subscribe(name, _args, emit) {
-      const value = name === "ai/turns:replies" ? [turn] : { key: turnId, producer: "mac", version: 1, value: "edited A" };
+      const value = name === "ai/turns:replies" ? [turn] : name === "ai/turns:exchanges" ? [{ assistant: "edited A", user: "verify", createdAt: 1 }] : { key: turnId, producer: "mac", version: 1, value: "edited A" };
       queueMicrotask(() => emit({ value }));
       return () => {};
     },
@@ -39,8 +39,8 @@ test("a live steer stays between the old and new text while the producer is ahea
     </ClientContext>
   ), root);
   try {
-    await waitFor(() => expect(Array.from(root.querySelector("[data-part=body]")!.children, (piece) => piece.textContent))
-      .toEqual(["edited A", "SteerSSamverify", "test passed"]));
+    await waitFor(() => expect(Array.from(root.querySelector("[data-part=body]")!.children, (piece) => piece.querySelector("p")?.textContent))
+      .toEqual(["edited A", "verify", "test passed"]));
   } finally { dispose(); }
 });
 

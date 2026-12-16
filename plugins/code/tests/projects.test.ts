@@ -30,6 +30,19 @@ describe("code project grouping", () => {
     expect(groups[0]!.threads[0]!.children.map((c) => c._id)).toEqual(["t2"]);
   });
 
+  test("explicit membership wins before folder lookup and survives project removal", () => {
+    const project = { _id: "p", name: "A", badge: "A", color: "blue", repos: ["/shared"] };
+    const threads: ThreadLike[] = [
+      { _id: "a", title: "Work", updatedAt: 1, scope: { surface: "code", projectId: "p" } },
+      { _id: "b", title: "Chat", updatedAt: 2, scope: { surface: "chat" },
+        folder: { kind: "chosen", path: "/shared" } },
+    ];
+    const result = groupCodeThreads([project, { ...project, _id: "b" }], threads);
+    expect(result.groups[0]?.savedId).toBe("p");
+    expect(result.chatOnlyCount).toBe(1);
+    expect(groupCodeThreads([], threads).groups[0]?.threads[0]?.thread._id).toBe("a");
+  });
+
   test("derives clean 2-letter badges from single and multi-word names", () => {
     expect(badgeForName("Tokamaq")).toBe("TO");
     expect(badgeForName("tokamaq-plugins")).toBe("TP");

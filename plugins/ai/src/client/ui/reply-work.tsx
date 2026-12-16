@@ -18,14 +18,13 @@ import {
   type Helper,
   type Turn,
 } from "../lib/replies";
-import { hasSteers } from "../lib/steers";
 import { AgentMark } from "./agent-mark";
 import { DelegatedGroup, DelegatedResults } from "./delegated";
 import { MotionPanel } from "./motion-panel";
 import { AllSteps, StepRow, elapsed } from "./steps";
 
 /**
- * The agent's work, above the reply's text, across the thread column (Paper
+ * The agent's work, below the reply's text, across the thread column (Paper
  * "Flow · AI turns & delegation (proposal)").
  *
  * While the turn runs, a thin spine runs down from the agent's mark: a fold
@@ -41,11 +40,7 @@ import { AllSteps, StepRow, elapsed } from "./steps";
  */
 export function ReplyWork(props: MessageProps): JSX.Element {
   const client = useClient();
-  const reply = useTurn(client, props);
-  const turn = () => {
-    const current = reply();
-    return current && live(current) && hasSteers(current) ? undefined : current;
-  };
+  const turn = useTurn(client, props);
   return (
     <Show when={turn()}>
       {(t) => (

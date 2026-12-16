@@ -78,23 +78,6 @@ export function highlightLine(line: string, language: string): SyntaxToken[] {
   return tokens.length ? tokens : [{ kind: "plain", text: line }];
 }
 
-export function tokenClass(kind: TokenKind): string {
-  switch (kind) {
-    case "keyword":
-      return "text-[#C594C5]";
-    case "string":
-      return "text-[#99C794]";
-    case "comment":
-      return "text-ink-3";
-    case "number":
-      return "text-[#F9AE58]";
-    case "type":
-      return "text-[#6699CC]";
-    default:
-      return "text-ink";
-  }
-}
-
 const grammarCache = new Map<string, Promise<Uint8Array | null>>();
 
 /**

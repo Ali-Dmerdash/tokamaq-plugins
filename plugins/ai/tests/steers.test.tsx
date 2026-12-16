@@ -5,7 +5,8 @@ import { TokamaqClient, type ClientTransport, type JsonValue } from "@tokamaq/sd
 import { ClientContext } from "@tokamaq/sdk/solid";
 import type { MessageProps } from "plugin:chat/client";
 import { usageLine, type Turn } from "../src/client/lib/replies";
-import { steeredBody } from "../src/client/lib/steers";
+import { steeredBody, timeline } from "../src/client/lib/steers";
+import { ReplyWork } from "../src/client/ui/reply-work";
 import { ReplyCards } from "../src/client/ui/reply-cards";
 import { SteeredBody } from "../src/client/ui/turn-steers";
 
@@ -76,7 +77,7 @@ function client(): TokamaqClient {
     action: async () => null,
     subscribe: (name: string, _args: JsonValue, onEvent: (event: { value: JsonValue }) => void) => {
       if (name !== "ai/turns:replies") throw new Error(`Unexpected query ${name}`);
-      queueMicrotask(() => onEvent({ value: [{ helpers: [], delegated: [], ...turn, replyId: "r1" }] as JsonValue }));
+      queueMicrotask(() => onEvent({ value: [{ agent: { name: "Fake", id: "fake" }, helpers: [], delegated: [], ...turn, replyId: "r1" }] as JsonValue }));
       return () => {};
     },
   } as unknown as ClientTransport;
@@ -122,9 +123,12 @@ test("the steer is drawn between the text before and after it, as the person's m
   };
   const root = mount(SteeredBody, `${before}\n\nNow the cache instead.`);
   const steer = await screen.findByRole("group", { name: "Steer from Sam" });
-  expect(steer.textContent).toBe("SteerSSamCheck the cache");
+  expect(steer.textContent).toContain("SamSteerCheck the cache");
   const pieces = [...root.querySelector("[data-part=body]")!.children].map((node) => node.textContent);
-  expect(pieces).toEqual([before, "SteerSSamCheck the cache", "Now the cache instead."]);
+  expect(pieces).toHaveLength(3);
+  expect(pieces[0]).toContain(before);
+  expect(pieces[2]).toContain("Now the cache instead.");
+  expect(root.querySelectorAll('[data-speaker="assistant"] header')).toHaveLength(2);
 });
 
 test("the usage line shows real counts and is gone at 0 in and 0 out", async () => {
@@ -145,10 +149,30 @@ test("only the newest steer has the live work row below it", async () => {
     current: { type: "tool", kind: "command", title: "pnpm build", startedAt: Date.now() },
     steers: ["Check it", "Build it"], steerOffsets: [3, 6],
   };
-  const root = mount(SteeredBody, "OneTwoThree");
+  const root = mount((props) => <><SteeredBody {...props} /><ReplyWork {...props} /></>, "OneTwoThree");
   await screen.findByText("Build it");
   const heads = root.querySelectorAll("[data-part=live-head]");
   expect(heads).toHaveLength(1);
   expect(root.textContent!.indexOf("Build it")).toBeLessThan(root.textContent!.indexOf("pnpm build"));
-  expect(root.textContent!.indexOf("pnpm build")).toBeLessThan(root.textContent!.indexOf("Three"));
+  expect(root.textContent!.indexOf("Three")).toBeLessThan(root.textContent!.indexOf("pnpm build"));
+});
+
+test("early and consecutive steers keep their order even if the remote text lags", () => {
+  const rows = [
+    { assistant: "", user: "first", createdAt: 1 },
+    { assistant: "**Done**", user: "second", createdAt: 2 },
+    { assistant: "", user: "third", createdAt: 3 },
+  ];
+  expect(timeline("**Do", rows, true).map((part) => part.text)).toEqual(["first", "**Done**", "second", "third"]);
+  expect(timeline("**Done**Next", rows, true).slice(-2)).toEqual([
+    { kind: "steer", text: "third", pending: true }, { kind: "text", text: "Next" },
+  ]);
+});
+
+test("Markdown stays with each assistant, pending input never looks like an answer", async () => {
+  turn = { sender: { id: "u", device: "d", name: "Sam" }, pendingSteer: "**literal**" };
+  const root = mount(SteeredBody, "**answer**");
+  await screen.findByText("Sending…");
+  expect(root.querySelector("strong")?.textContent).toBe("answer");
+  expect(root.querySelector('[data-speaker="user"] p')?.textContent).toBe("**literal**");
 });

@@ -8,7 +8,7 @@ import { api } from "./lib/api";
 /** Generated references shared with windows that compose Chat. */
 export const messageApi = api.messages;
 export const attachThreadFolder = api.folders.attach;
-export { Chat } from "./pages/chat";
+export { Chat, OpenThread, ThreadHeader } from "./pages/chat";
 export { Composer, type ComposerProps } from "./ui/composer";
 export { Empty, type EmptyProps } from "./ui/empty";
 export { Header, type HeaderProps } from "./ui/thread-header";
@@ -25,7 +25,7 @@ export {
   type DraftSubmission,
   type Sent,
 } from "./lib/sent";
-export { startLocalThread, useThreadList } from "./lib/thread-folders";
+export { registerThreadSurface, startLocalThread, useThreadList } from "./lib/thread-folders";
 export { resolveFolder } from "./lib/send";
 export { holdSend, type Hold } from "./lib/hold";
 export type { Folder, MessageDoc, Thread } from "./lib/api";
@@ -33,7 +33,7 @@ export type { Folder, MessageDoc, Thread } from "./lib/api";
 export { isDesktopWindow, runnerFailureMessage } from "./lib/runner-failure";
 export { projectFolderPicker } from "./lib/folder-picker";
 
-export { onShowThread, showNotice, showThread } from "./lib/state";
+export { createChatState, onShowThread, showNotice, showThread } from "./lib/state";
 export {
   formatQuoteComment,
   parseQuoteComment,

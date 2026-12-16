@@ -111,11 +111,11 @@ export const attach = runner.action({
 });
 
 export const startLocal = runner.action({
-  args: { text: v.string(), path: v.string() },
-  async handler(ctx, { text, path }) {
+  args: { text: v.string(), path: v.string(), scope: v.optional(v.object({ surface: v.string(), projectId: v.optional(v.string()) })) },
+  async handler(ctx, { text, path, scope }) {
     const full = expand(path);
     if (!full || !(await stat(full).catch(() => undefined))?.isDirectory()) throw new Error("Choose an existing folder on this device.");
-    const started = await ctx.runMutation(api.threads.start, { text, localFolder: "chosen" });
+    const started = await ctx.runMutation(api.threads.start, { text, ...(scope && { scope }), localFolder: "chosen" });
     try {
       await saveBinding(ctx, started.threadId, { path: full, kind: "chosen" });
       return started;
