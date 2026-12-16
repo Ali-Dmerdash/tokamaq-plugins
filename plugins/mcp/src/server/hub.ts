@@ -136,7 +136,7 @@ export const activate = pluginOnly(runner.action({
   },
 }));
 
-function connect(hub: Hub, server: Registration) {
+async function connect(hub: Hub, server: Registration) {
   const existing = hub.clients.get(server.name);
   if (existing) return existing;
   const revision = hub.revisions.get(server.name);
@@ -193,14 +193,23 @@ async function sourceTools(ctx: CallerActionContext, hub: Hub) {
   return (await hub.contributions).filter(({ rule, plugin }) => hub.rules.has(rule) && rules.has(rule) && !disabledPlugins.has(plugin));
 }
 
+// Codex requires the entire catalog in 15s. A single upstream handshake can take
+// that long. Bound only this read: the hub keeps the connection for later lists
+// and calls, and a slow server never hides the tools that are already ready.
+const discoveryMs = 2_500;
+
 export const listTools = runner.internalAction({
   args: { id: v.string() },
   async handler(ctx, { id }): Promise<McpTool[]> {
     const hub = ownHub(ctx, id);
     if (!hub?.active) return [];
-    const [servers, sources] = await Promise.all([currentServers(ctx, hub), sourceTools(ctx, hub)]);
+    const deadline = Date.now() + discoveryMs;
+    const signals = [ctx.signal, hub.controller.signal];
+    const sources = awaitCall(sourceTools(ctx, hub), deadline, signals).catch(() => []);
+    const servers = await awaitCall(currentServers(ctx, hub), deadline, signals).catch(() => []);
     const groups = await Promise.all(servers.map(async ({ before, now }) => {
-      const conn = await connect(hub, now).catch(() => null);
+      if (signals.some((signal) => signal.aborted) || Date.now() >= deadline) return [];
+      const conn = await awaitCall(connect(hub, now), deadline, signals).catch(() => null);
       return conn?.tools.flatMap((tool) => {
         const name = toolName(now.name, tool.name);
         return name && allowed(before, now, tool) ? [{
@@ -208,7 +217,7 @@ export const listTools = runner.internalAction({
         }] : [];
       }) ?? [];
     }));
-    const tools = [...groups.flat(), ...sources.map(({ name, tool }) => ({ ...tool, name }))];
+    const tools = [...groups.flat(), ...(await sources).map(({ name, tool }) => ({ ...tool, name }))];
     const counts = new Map<string, number>();
     for (const { name } of tools) counts.set(name, (counts.get(name) ?? 0) + 1);
     return hub.controller.signal.aborted ? [] : tools.filter(({ name }) => counts.get(name) === 1);

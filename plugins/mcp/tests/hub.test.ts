@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AuthContext, HostBridge, Id } from "@tokamaq/sdk";
 import { awaitCall, CallQueue } from "../src/server/call-queue";
-import { activate, activeHubCount, callTool, hold, ready } from "../src/server/hub";
+import { activate, activeHubCount, callTool, hold, listTools, ready } from "../src/server/hub";
 import { closeTurn } from "../src/server/lifecycle";
 import { registrations } from "../src/server/registration-store";
 import { toolFingerprint } from "../src/server/tool-definition";
@@ -72,6 +72,75 @@ test("a call can time out waiting for a shared connection without cancelling its
   await expect(later).resolves.toBe("connected");
 });
 
+function authorizedHost(signal: AbortSignal): HostBridge {
+  const host: HostBridge = {
+    signal,
+    op(operation, payload) {
+      if (operation === "functions.list") return [];
+      if (operation === "action.runQuery")
+        return (payload as { name: string }).name.endsWith(":hubAuthorized") ? true : [];
+      throw new Error("Unexpected host operation");
+    },
+    async withPrograms(work) { return work(async () => {}, host); },
+  };
+  return host;
+}
+
+test("one stalled tools/list does not block healthy servers or cancel a shared connection", async () => {
+  const tool = { name: "echo", inputSchema: { type: "object" } };
+  const gate = Promise.withResolvers<void>();
+  let slowLists = 0;
+  const service = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      if (request.method !== "POST") return new Response(null, { status: 405 });
+      const { id, method } = await request.json();
+      if (id === undefined) return new Response(null, { status: 202 });
+      if (method === "initialize") return Response.json({ jsonrpc: "2.0", id, result: {
+        protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" },
+      } });
+      if (new URL(request.url).pathname === "/slow") {
+        slowLists++;
+        await gate.promise;
+      }
+      return Response.json({ jsonrpc: "2.0", id, result: { tools: [tool] } });
+    },
+  });
+  const root = await mkdtemp(join(tmpdir(), "mcp-list-"));
+  const old = process.env.TOKAMAQ_APP_DATA_DIR;
+  process.env.TOKAMAQ_APP_DATA_DIR = root;
+  const store = registrations({ auth });
+  const controller = new AbortController();
+  const host = authorizedHost(controller.signal);
+  const id = "partial-list";
+  let holding: Promise<unknown> | undefined;
+  try {
+    await store.update(() => ["slow", "fast"].map((name) => ({
+      type: "http", auth: "none", name, scope: "personal", revision: "fixed", url: service.url.origin + "/" + name,
+      grants: { echo: toolFingerprint(tool) },
+    })));
+    holding = hold.invokeLocal!({ id, folder: "/fixture" }, host, auth, call);
+    for (let poll = 0; poll < 100 && !await ready.invokeLocal!({ id }, host, auth, call); poll++) await Bun.sleep(5);
+    expect(await activate.invokeLocal!({ id }, host, auth, call)).toBe(true);
+    const list = () => listTools.invokeLocal!({ id }, host, auth, call);
+    const first = await Promise.race([list(), Bun.sleep(4500).then(() => "blocked")]);
+    expect(first).toEqual([{ ...tool, name: "fast__echo" }]);
+    gate.resolve();
+    expect(await list()).toEqual([{ ...tool, name: "slow__echo" }, { ...tool, name: "fast__echo" }]);
+    expect(slowLists).toBe(1);
+  } finally {
+    gate.resolve();
+    controller.abort();
+    await holding;
+    service.stop(true);
+    if (old === undefined) delete process.env.TOKAMAQ_APP_DATA_DIR;
+    else process.env.TOKAMAQ_APP_DATA_DIR = old;
+    await unlink(store.key);
+    await rmdir(dirname(store.key));
+    await rmdir(root);
+  }
+});
+
 test("a failed initialize opens once per request and the next request uses the refreshed token", async () => {
   let initializes = 0;
   let refreshes = 0;
@@ -106,19 +175,7 @@ test("a failed initialize opens once per request and the next request uses the r
   process.env.TOKAMAQ_APP_DATA_DIR = root;
   const store = registrations({ auth });
   const controller = new AbortController();
-  const host: HostBridge = {
-    signal: controller.signal,
-    op(operation, payload) {
-      if (operation === "functions.list") return [];
-      if (operation === "action.runQuery") {
-        const { name } = payload as { name: string };
-        if (name.endsWith(":hubAuthorized")) return true;
-        return [];
-      }
-      throw new Error("Unexpected host operation");
-    },
-    async withPrograms(work) { return work(async () => {}, host); },
-  };
+  const host = authorizedHost(controller.signal);
   const id = "oauth-reconnect";
   let holding: Promise<unknown> | undefined;
   try {
