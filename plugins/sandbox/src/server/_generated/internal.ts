@@ -5,6 +5,11 @@ type References = {
     readonly "enqueue": ReferenceFromDefinition<typeof import("../sandbox")["enqueue"]>;
     readonly "stop": ReferenceFromDefinition<typeof import("../sandbox")["stop"]>;
   };
+  readonly "settings": {
+    readonly "credentials": ReferenceFromDefinition<typeof import("../settings")["credentials"]>;
+    readonly "save": ReferenceFromDefinition<typeof import("../settings")["save"]>;
+    readonly "sync": ReferenceFromDefinition<typeof import("../settings")["sync"]>;
+  };
   readonly "worker": {
     readonly "attach": ReferenceFromDefinition<typeof import("../worker")["attach"]>;
     readonly "claim": ReferenceFromDefinition<typeof import("../worker")["claim"]>;
@@ -17,6 +22,9 @@ type References = {
 export const internal: References = createApi("sandbox", [
   "sandbox:enqueue",
   "sandbox:stop",
+  "settings:credentials",
+  "settings:save",
+  "settings:sync",
   "worker:attach",
   "worker:claim",
   "worker:complete",

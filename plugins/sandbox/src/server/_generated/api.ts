@@ -7,6 +7,12 @@ type References = {
     readonly "start": ReferenceFromDefinition<typeof import("../sandbox")["start"]>;
     readonly "status": ReferenceFromDefinition<typeof import("../sandbox")["status"]>;
   };
+  readonly "settings": {
+    readonly "configure": ReferenceFromDefinition<typeof import("../settings")["configure"]>;
+    readonly "connect": ReferenceFromDefinition<typeof import("../settings")["connect"]>;
+    readonly "disconnect": ReferenceFromDefinition<typeof import("../settings")["disconnect"]>;
+    readonly "overview": ReferenceFromDefinition<typeof import("../settings")["overview"]>;
+  };
   readonly "worker": {
     readonly "authorizeMcp": ReferenceFromDefinition<typeof import("../worker")["authorizeMcp"]>;
   };
@@ -16,5 +22,9 @@ export const api: References = createApi("sandbox", [
   "sandbox:providers",
   "sandbox:start",
   "sandbox:status",
+  "settings:configure",
+  "settings:connect",
+  "settings:disconnect",
+  "settings:overview",
   "worker:authorizeMcp",
 ]);

@@ -33,8 +33,16 @@ export const sweep = internalMutation({
 });
 
 export const claim = internalMutation({
-  args: { provider: v.string(), heartbeat: v.optional(v.boolean()) },
-  async handler(ctx, { provider, heartbeat }) {
+  args: {
+    provider: v.string(),
+    heartbeat: v.optional(v.boolean()),
+    revision: v.optional(v.number()),
+    generation: v.optional(v.string()),
+  },
+  async handler(ctx, { provider, heartbeat, revision, generation }) {
+    const connection = provider === "daytona" ? await ctx.db.query("connections").first() : null;
+    if (connection?.generation !== generation) return null;
+    if (connection && !connection.ready) await ctx.db.patch(connection._id, { ready: true });
     const seen = Date.now();
     const worker = await ctx.db
       .query("workers")
@@ -43,6 +51,14 @@ export const claim = internalMutation({
     if (!worker) await ctx.db.insert("workers", { provider, seen });
     else if (worker.seen < seen - 30000) await ctx.db.patch(worker._id, { seen });
     if (heartbeat) return null;
+    if (!connection && provider === "daytona") {
+      const env = await ctx.db.query("environments").first();
+      if (
+        env &&
+        (env.state !== "ready" || env.revision !== revision || env.checked < seen - 360000)
+      )
+        return null;
+    }
     const job = await ctx.db
       .query("jobs")
       .withIndex("by_queue", (q) =>
@@ -138,17 +154,15 @@ export const dispatch = internalAction({
     if (command === "poll") return { cancel: row.status !== "running" };
     if (command === "open" && row.status === "running") {
       const { threadId, agent, model, effort, prompt, expires } = row;
-      const profile = await ctx
-        .use(profiles)
-        .openExecution({
-          deadline: expires,
-          profileId: row.profileId,
-          threadId,
-          agent,
-          model,
-          lease,
-          ...(effort ? { effort } : {}),
-        });
+      const profile = await ctx.use(profiles).openExecution({
+        deadline: expires,
+        profileId: row.profileId,
+        threadId,
+        agent,
+        model,
+        lease,
+        ...(effort ? { effort } : {}),
+      });
       const session = row.session ? JSON.parse(row.session) : null;
       return {
         agent,
@@ -190,23 +204,41 @@ export const worker = httpAction({
       return new Response(null, { status: 401 });
     const input = (await request.json()) as {
       command: string;
+      choices: string[];
+      revision?: number;
+      generation?: string;
+      ready?: boolean;
       provider: string;
       id: string;
       lease: string;
       message?: string;
     };
+    if (input.command === "credentials") {
+      const credentials = await ctx.runQuery(internal.settings.credentials, {});
+      return new Response(JSON.stringify(credentials), {
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+    }
     const result =
-      input.command === "claim" || input.command === "heartbeat"
-        ? await ctx.runMutation(internal.worker.claim, {
-            provider: input.provider,
-            heartbeat: input.command === "heartbeat",
+      input.command === "sync"
+        ? await ctx.runMutation(internal.settings.sync, {
+            choices: input.choices,
+            ...(input.revision !== undefined ? { revision: input.revision } : {}),
+            ...(input.ready !== undefined ? { ready: input.ready } : {}),
           })
-        : await ctx.runAction(internal.worker.dispatch, {
-            id: input.id as import("@tokamaq/sdk").Id<"jobs">,
-            lease: input.lease,
-            command: input.command,
-            ...(input.message ? { message: input.message } : {}),
-          });
+        : input.command === "claim" || input.command === "heartbeat"
+          ? await ctx.runMutation(internal.worker.claim, {
+              provider: input.provider,
+              ...(input.generation ? { generation: input.generation } : {}),
+              ...(input.revision !== undefined ? { revision: input.revision } : {}),
+              heartbeat: input.command === "heartbeat",
+            })
+          : await ctx.runAction(internal.worker.dispatch, {
+              id: input.id as import("@tokamaq/sdk").Id<"jobs">,
+              lease: input.lease,
+              command: input.command,
+              ...(input.message ? { message: input.message } : {}),
+            });
     return new Response(JSON.stringify(result), {
       headers: { "content-type": "application/json", "cache-control": "no-store" },
     });

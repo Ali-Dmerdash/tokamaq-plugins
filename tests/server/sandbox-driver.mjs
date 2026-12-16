@@ -1,3 +1,4 @@
+import { managed } from "../../workers/sandbox/managed.mjs";
 import { api as mcp } from "../../plugins/mcp/src/server/_generated/api.ts";
 import { createHash } from "node:crypto";
 import { submit } from "../../scripts/submit-sandbox.ts";
@@ -11,7 +12,31 @@ import { signedIn } from "./signed-in.mjs";
 import { begin, finish } from "./turn-functions.mjs";
 import { api } from "../../plugins/sandbox/src/server/_generated/api.ts";
 const key = randomBytes(32).toString("hex");
+const vault = randomBytes(32).toString("hex");
+const testKey = randomBytes(24).toString("hex");
+const daytona = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch(req) {
+    assert.equal(req.method, "GET");
+    assert.equal(new URL(req.url).pathname, "/api/snapshots");
+    return req.headers.get("authorization") === "Bearer " + testKey
+      ? Response.json({ items: [] })
+      : new Response(null, { status: 401 });
+  },
+});
 const h = await signedIn({
+  async prepare(dir) {
+    for (const path of ["plugin.ts", "src/server/settings.ts"]) {
+      const file = join(dir, "sandbox", path);
+      await writeFile(
+        file,
+        (await readFile(file, "utf8"))
+          .replace("https://app.daytona.io", daytona.url.origin)
+          .replace("net:app.daytona.io", "net:127.0.0.1"),
+      );
+    }
+  },
   name: "sandbox",
   plugins: ["code", "agent-proxy", "ai-profiles", "mcp", "sandbox"],
 });
@@ -78,6 +103,7 @@ try {
     env: {
       TOKAMAQ_AGENT_PROXY_ADDRESSES: JSON.stringify(fake.addresses),
       TOKAMAQ_SANDBOX_WORKER_KEY: key,
+      TOKAMAQ_SANDBOX_VAULT: vault,
       TOKAMAQ_MCP_VAULT_KEY: randomBytes(32).toString("hex"),
       TOKAMAQ_CLOUD_MCP: JSON.stringify([
         {
@@ -114,6 +140,50 @@ try {
   const desk = await h.connect(address, { token });
   const other = await h.signInMember(address, "Alex");
   const friend = await h.connect(address, { token: other.key });
+  const setup = { command: "sync", choices: ["base", "tools"] };
+  await assert.rejects(friend.action(api.settings.connect, { key: testKey }));
+  assert.equal(await desk.action(api.settings.connect, { key: "rejected" }), "invalid");
+  assert.equal(await (await post({ command: "credentials" })).json(), null);
+  assert.equal(await desk.action(api.settings.connect, { key: testKey }), "connected");
+  const encrypted = await (await post({ command: "credentials" })).json();
+  assert.ok(!JSON.stringify(encrypted).includes(testKey));
+  assert.equal((await post({ command: "credentials" }, null, "wrong")).status, 401);
+  const read = managed(
+    vault,
+    async (body) => (await post(body)).json(),
+    (options) => options,
+  );
+  const current = await read();
+  assert.equal(current.driver.apiKey, testKey);
+  const managedClaim = { ...claim, generation: current.generation };
+  await post(claim);
+  assert.equal((await desk.query(api.settings.overview, {})).online, false);
+  await post(managedClaim);
+  const status = await friend.query(api.settings.overview, {});
+  assert.equal(status.online, true);
+  assert.ok(
+    !JSON.stringify(status).includes(testKey) && !JSON.stringify(status).includes(encrypted.sealed),
+  );
+  await assert.rejects(friend.mutation(api.settings.disconnect, {}));
+  assert.equal(await desk.mutation(api.settings.disconnect, {}), true);
+  assert.equal(await read(), undefined);
+  await post(managedClaim);
+  assert.deepEqual(await desk.query(api.sandbox.providers, {}), []);
+  await post(claim);
+  assert.equal((await post(setup, null, "wrong")).status, 401);
+  const initial = await (await post(setup)).json();
+  assert.equal(initial.snapshot, "base");
+  await assert.rejects(friend.mutation(api.settings.configure, { snapshot: "tools" }));
+  await assert.rejects(desk.mutation(api.settings.configure, { snapshot: "unknown" }));
+  await desk.mutation(api.settings.configure, { snapshot: "tools" });
+  await post({ ...setup, revision: initial.revision, ready: true });
+  const selected = await (await post(setup)).json();
+  assert.equal(selected.snapshot, "tools");
+  assert.equal((await desk.query(api.settings.overview, {})).environment.state, "checking");
+  await post({ ...setup, revision: selected.revision, ready: false });
+  assert.equal((await desk.query(api.sandbox.providers, {}))[0].available, false);
+  await post({ ...setup, revision: selected.revision, ready: true });
+  claim.revision = selected.revision;
   const attempt = await desk.action(mcp["hosted-login"].begin, { name: "linear" });
   const params = new URL(attempt.url).searchParams;
   expectedChallenge = params.get("code_challenge");
@@ -154,6 +224,8 @@ try {
   await finish(desk, turnId, "done");
   const id = await desk.action(api.sandbox.start, args);
   await assert.rejects(desk.action(api.sandbox.start, args));
+  await assert.rejects(desk.mutation(api.settings.configure, { snapshot: "base" }));
+  assert.equal(await (await post({ ...claim, revision: initial.revision })).json(), null);
   const ticket = await (await post(claim)).json();
   assert.equal(ticket.id, id);
   assert.equal(await (await post(claim)).json(), null);
@@ -161,6 +233,11 @@ try {
   const event = (command) => ({ command, id, lease });
   const poll = async () => await (await post(event("poll"), grant)).json();
   assert.deepEqual(await poll(), { cancel: false });
+  const own = await desk.query(api.settings.overview, {});
+  assert.equal(own.jobs[0].status, "running");
+  assert.equal(own.jobs[0].threadId, threadId);
+  assert.ok(!JSON.stringify(own).includes(grant));
+  assert.deepEqual((await friend.query(api.settings.overview, {})).jobs, []);
   await h.quit(desk);
   const opened = await post(event("open"), grant);
   assert.equal(opened.status, 200);
@@ -203,12 +280,14 @@ try {
   assert.equal((await run("open")).status, 200);
   assert.equal((await run("done", "Saved result")).status, 200);
   const result = await returned.query(api.sandbox.status, { threadId });
+  assert.deepEqual((await returned.query(api.settings.overview, {})).jobs, []);
   assert.equal(result.status, "completed");
   assert.equal(result.message, "Saved result");
   assert.equal(await friend.query(api.sandbox.status, { threadId }), null);
   assert.equal((await run("done", "duplicate")).status, 401);
   console.log("Sandbox: owner isolation, single claim, cancellation and revocation passed.");
 } finally {
+  daytona.stop(true);
   issuer.stop(true);
   await h.close();
   await fake.stop();

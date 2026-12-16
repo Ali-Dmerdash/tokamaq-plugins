@@ -1,6 +1,6 @@
 // Runs ONLY inside a disposable sandbox built from the owner's trusted image.
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 const file = "/tmp/tokamaq-request.json";
 const { agent, profile, model, effort, prompt, mcp } = JSON.parse(await readFile(file, "utf8"));
@@ -62,36 +62,12 @@ switch (agent) {
       args.push("--mcp-config", path);
     }
     break;
-  case "antigravity":
-    command = "agy";
-    env.GOOGLE_GEMINI_BASE_URL = profile.address;
-    env.GEMINI_API_KEY = profile.key;
-    env.AGY_CLI_DISABLE_AUTO_UPDATE = "1";
-    args = [
-      "--settings",
-      '{"modelProvider":"gemini"}',
-      "--model",
-      model,
-      ...(effort ? ["--effort", effort] : []),
-      "-p",
-      prompt,
-    ];
-    if (mcp) {
-      const dir = join(home, ".gemini", "config");
-      await mkdir(dir, { recursive: true });
-      await writeFile(
-        join(dir, "mcp_config.json"),
-        JSON.stringify({ mcpServers: { tokamaq: { serverUrl: mcp.url, headers } } }),
-        { mode: 0o600 },
-      );
-    }
-    break;
   default:
     throw Error("Unsupported agent");
 }
 const child = spawn(command, args, { env, stdio: ["pipe", "pipe", "ignore"] });
 child.stdin.on("error", () => {});
-child.stdin.end(agent === "antigravity" ? undefined : prompt);
+child.stdin.end(prompt);
 let remaining = 32000;
 child.stdout.on("data", (chunk) => {
   if (remaining > 0) process.stdout.write(chunk.subarray(0, remaining));
