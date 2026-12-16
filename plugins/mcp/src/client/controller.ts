@@ -40,11 +40,11 @@ export function createController() {
     setLoadingTools(name);
     try {
       const listed = await client.action(api.servers.tools, { name });
-      if (isFailure(listed)) {
-        setServerTools((current) => ({ ...current, [name]: [] }));
-        throw new Error();
-      }
+      if (isFailure(listed)) throw new Error();
       setServerTools((current) => ({ ...current, [name]: listed }));
+    } catch (error) {
+      setServerTools((current) => current[name] ? current : { ...current, [name]: [] });
+      throw error;
     } finally {
       setLoadingTools(undefined);
       await refresh();

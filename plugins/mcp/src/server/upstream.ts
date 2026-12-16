@@ -105,7 +105,9 @@ function stdio(child: RunningProcess, listBytes: (size: number) => void): Transp
 export async function boundedFetch(
   input: string | URL | Request, init?: RequestInit, received?: (size: number) => void,
 ): Promise<Response> {
-  const response = await fetch(input, { ...init, redirect: "manual" });
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  headers.set("accept-encoding", "identity");
+  const response = await fetch(input, { ...init, headers, redirect: "manual" });
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel().catch(() => {});
     throw new UpstreamError(problems.redirect);

@@ -197,3 +197,15 @@ test("forwards structured output without applying the upstream schema", async ()
     expect(performance.now() - started).toBeLessThan(1000);
   } finally { controller.abort(); server.stop(); }
 });
+
+test("MCP discovery requests plain responses in runtimes without Brotli decoding", async () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    return Response.json([request.headers.get("accept-encoding"), request.headers.get("accept")]);
+  } });
+  try {
+    const result = await boundedFetch(server.url, { headers: { accept: "application/json" } });
+    expect(await result.json()).toEqual(["identity", "application/json"]);
+  } finally {
+    server.stop(true);
+  }
+});

@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { runner, v, type CallerActionContext } from "@tokamaq/sdk";
+import { visible } from "./server-info";
 import { internal } from "./_generated/internal";
 import { recoverClosed } from "./recovery";
 import { newToken } from "./token";
@@ -21,29 +22,6 @@ const serverInput = v.union(
     clientId: v.optional(v.string()) }),
   v.object({ type: v.literal("stdio"), command: v.string(), args: v.array(v.string()), env: v.optional(v.array(secret)) }),
 );
-
-type Connection = "connected" | "connecting" | "not-connected" | "needs-attention" | "ready";
-
-function counts(server: Registration) {
-  const denied = new Set(server.denied);
-  const known = new Set([...Object.keys(server.grants ?? {}), ...denied]);
-  const on = server.off ? 0 : Object.keys(server.grants ?? {}).filter((name) => !denied.has(name)).length;
-  const changed = (server.changed ?? []).filter((name) => !denied.has(name)).length;
-  return { on, total: known.size, changed };
-}
-
-function visible(server: Registration) {
-  const info = { lastError: server.lastError ?? null, off: Boolean(server.off), tools: counts(server) };
-  const connection: Connection = server.type === "http" && server.auth === "oauth"
-    ? server.lastError ? "needs-attention" : server.oauth?.pending && server.oauth.pending.expiresAt > Date.now()
-      ? "connecting" : server.oauth?.tokens ? "connected" : "not-connected"
-    : "ready";
-  return server.type === "http"
-    ? { ...info, name: server.name, type: server.type, url: server.url, auth: server.auth, connection: connection as Connection,
-        hasClientId: Boolean(server.oauth?.clientId), hasSecrets: Boolean(server.bearer) }
-    : { ...info, name: server.name, type: server.type, command: server.command, args: server.args,
-        hasSecrets: Object.keys(server.env).length > 0 };
-}
 
 function checkedUrl(input: string) {
   try {
