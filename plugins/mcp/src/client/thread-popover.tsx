@@ -1,23 +1,77 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isFailure } from "@tokamaq/sdk";
 import { Region, useClient, useQuery } from "@tokamaq/sdk/client";
-import { useRouter } from "@tokamaq/runtime/router";
-import { Button, Icon, ScrollArea, Switch } from "@tokamaq/ui";
+import { Button, Icon, ScrollArea, Switch, cn } from "@tokamaq/ui";
 import { api } from "../server/_generated/api";
-import { glyphs, signedOut, type Server, type SourceTool } from "./shared";
+import { glyphs, plural, signedOut, type Server, type SourceTool } from "./shared";
 
 export const MCP_ICON =
   "M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z";
 
 type PluginSummary = { plugin: string; on: number; total: number };
 
+/** "44 tools", or "12 of 44 tools" when some are off in MCP settings. */
+function toolsLine(on: number, total: number) {
+  if (total === 0) return "no tools";
+  return on === total ? plural(total, "tool") : `${on} of ${total} tools`;
+}
+
 /**
- * Floating bottom-left MCP trigger and compact popover on an open thread stage.
- * Shows active servers and plugin tool groups with one-click thread-scoped switches.
+ * One source in the thread popover (Paper "Agents popover" row): a 48 px row whose top
+ * line is [mark] [name] [state word] [thread switch] and whose mono detail hangs under
+ * the name. Only the switch is a control; the row's fill follows the pointer to it.
  */
-export function ThreadMcpFloating(props: { threadId: string }) {
+function ThreadSource(props: {
+  icon: string;
+  name: string;
+  detail: string;
+  /** Reaches agents in this thread: the name takes full ink. */
+  on: boolean;
+  /** Signed out or failing: the mark turns amber. */
+  warn?: boolean;
+  state?: string;
+  /** The state word is the amber one ("Signed out", "Needs attention"). */
+  stateWarn?: boolean;
+  children?: JSX.Element;
+}) {
+  return (
+    <li class="flex h-12 shrink-0 flex-col justify-center rounded-sm px-3 hover:bg-hover">
+      <div class="flex h-5 items-center gap-2">
+        <span
+          class={cn(
+            "flex size-4 shrink-0 items-center justify-center",
+            props.warn ? "text-warn" : props.on ? "text-ink-2" : "text-ink-3",
+          )}
+        >
+          <Icon path={props.icon} size={14} />
+        </span>
+        <span class={cn("min-w-0 flex-1 truncate text-row", props.on ? "text-ink" : "text-ink-2")}>
+          {props.name}
+        </span>
+        <Show when={props.state}>
+          <span
+            class={cn(
+              "shrink-0 text-label font-normal",
+              props.stateWarn ? "text-warn" : "text-ink-3",
+            )}
+          >
+            {props.state}
+          </span>
+        </Show>
+        {props.children}
+      </div>
+      <div class="truncate ps-6 text-data text-ink-3">{props.detail}</div>
+    </li>
+  );
+}
+
+/**
+ * Bottom-left MCP trigger and compact popover on an open thread stage. Lists registered
+ * servers and plugin tool groups with one-click switches that narrow them for this thread.
+ */
+export function ThreadMcpFloating(props: { threadId: string; settings: () => void }) {
   const client = useClient();
-  const router = useRouter();
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [servers, setServers] = createSignal<Server[]>([]);
@@ -59,10 +113,10 @@ export function ThreadMcpFloating(props: { threadId: string }) {
       };
       document.addEventListener("pointerdown", onPointerDown);
       document.addEventListener("keydown", onKeyDown);
-      onCleanup(() => {
+      return () => {
         document.removeEventListener("pointerdown", onPointerDown);
         document.removeEventListener("keydown", onKeyDown);
-      });
+      };
     },
   );
 
@@ -95,12 +149,19 @@ export function ThreadMcpFloating(props: { threadId: string }) {
 
   const masterEnabled = () => mcpState.data()?.enabled !== false;
 
-  const activeSourceCount = createMemo(() => {
-    if (!masterEnabled()) return 0;
-    const activeServers = servers().filter((s) => !s.off && !signedOut(s) && !disabledServers().has(s.name)).length;
-    const activePlugins = plugins().filter((p) => p.on > 0 && !disabledPlugins().has(p.plugin)).length;
-    return activeServers + activePlugins;
-  });
+  // The sources agents in this thread receive, after global settings and thread switches.
+  const activeServers = createMemo(() =>
+    masterEnabled()
+      ? servers().filter((s) => !s.off && !signedOut(s) && !disabledServers().has(s.name))
+      : [],
+  );
+  const activePlugins = createMemo(() =>
+    masterEnabled() ? plugins().filter((p) => p.on > 0 && !disabledPlugins().has(p.plugin)) : [],
+  );
+  const activeSourceCount = () => activeServers().length + activePlugins().length;
+  const activeToolCount = () =>
+    activeServers().reduce((sum, s) => sum + s.tools.on, 0) +
+    activePlugins().reduce((sum, p) => sum + p.on, 0);
 
   const hasThreadOff = createMemo(() => disabledServers().size > 0 || disabledPlugins().size > 0);
 
@@ -137,139 +198,108 @@ export function ThreadMcpFloating(props: { threadId: string }) {
             role="dialog"
             aria-label="Thread MCP sources"
             data-part="thread-mcp-popover"
-            class="absolute bottom-8 left-0 z-30 flex w-[368px] flex-col overflow-hidden rounded-md border border-edge surface-card shadow-float"
+            class="absolute bottom-8 left-0 z-30 flex w-thread-popover flex-col rounded-md surface-card p-1 inset-ring inset-ring-edge shadow-float"
           >
-            <header class="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-edge-soft px-3">
-              <div class="flex min-w-0 items-center gap-2">
-                <Icon path={MCP_ICON} size={14} class="shrink-0 text-ink-2" />
-                <span class="text-row font-medium text-ink">MCP</span>
-                <span class="text-data text-ink-3">
-                  {masterEnabled() ? `${activeSourceCount()} active` : "Off globally"}
-                </span>
-              </div>
+            <header class="flex h-8 shrink-0 items-center gap-2 px-3">
+              <span class="min-w-0 flex-1 truncate text-label text-ink-3">
+                {masterEnabled()
+                  ? `${plural(activeSourceCount(), "source")} in this thread`
+                  : "MCP is off globally"}
+              </span>
+              <Show when={masterEnabled()}>
+                <span class="shrink-0 text-data text-ink-3">{plural(activeToolCount(), "tool")}</span>
+              </Show>
+            </header>
+
+            <ScrollArea class="max-h-thread-list">
+              <Show
+                when={servers().length > 0 || plugins().length > 0}
+                fallback={<p class="px-3 py-2 text-row text-ink-3">No MCP sources configured yet.</p>}
+              >
+                <ul aria-label="Sources" class="m-0 flex list-none flex-col p-0">
+                  <For each={servers()} keyed={(server) => server.name}>
+                    {(server) => {
+                      const isSignedOut = () => signedOut(server());
+                      const failing = () => Boolean(server().lastError);
+                      const globalOff = () => Boolean(server().off);
+                      const threadOff = () => disabledServers().has(server().name);
+                      const effectiveOn = () => masterEnabled() && !globalOff() && !isSignedOut() && !threadOff();
+                      const disabled = () => busy() || !masterEnabled() || globalOff() || isSignedOut();
+                      const state = () =>
+                        isSignedOut() ? "Signed out"
+                        : globalOff() ? "Off"
+                        : threadOff() ? "Off in thread"
+                        : failing() ? "Needs attention"
+                        : undefined;
+                      return (
+                        <ThreadSource
+                          icon={isSignedOut() || failing() ? glyphs.warn : glyphs.done}
+                          name={server().name}
+                          detail={`${server().type} · ${toolsLine(server().tools.on, server().tools.total)}`}
+                          on={effectiveOn()}
+                          warn={isSignedOut() || failing()}
+                          state={state()}
+                          stateWarn={isSignedOut() || (failing() && !globalOff() && !threadOff())}
+                        >
+                          <Show when={!isSignedOut() && !globalOff()}>
+                            <Switch
+                              aria-label={`Toggle ${server().name} in this thread`}
+                              checked={!threadOff() && masterEnabled()}
+                              disabled={disabled()}
+                              onCheckedChange={(on) => void toggleSource("server", server().name, on)}
+                            />
+                          </Show>
+                        </ThreadSource>
+                      );
+                    }}
+                  </For>
+                  <For each={plugins()} keyed={(group) => group.plugin}>
+                    {(group) => {
+                      const globalOff = () => group().on === 0;
+                      const threadOff = () => disabledPlugins().has(group().plugin);
+                      const effectiveOn = () => masterEnabled() && !globalOff() && !threadOff();
+                      const disabled = () => busy() || !masterEnabled() || globalOff();
+                      return (
+                        <ThreadSource
+                          icon={glyphs.plugin}
+                          name={group().plugin}
+                          detail={`plugin · ${toolsLine(group().on, group().total)}`}
+                          on={effectiveOn()}
+                          state={globalOff() ? "Off" : threadOff() ? "Off in thread" : undefined}
+                        >
+                          <Show when={!globalOff()}>
+                            <Switch
+                              aria-label={`Toggle ${group().plugin} in this thread`}
+                              checked={!threadOff() && masterEnabled()}
+                              disabled={disabled()}
+                              onCheckedChange={(on) => void toggleSource("plugin", group().plugin, on)}
+                            />
+                          </Show>
+                        </ThreadSource>
+                      );
+                    }}
+                  </For>
+                </ul>
+              </Show>
+            </ScrollArea>
+
+            <footer class="flex h-8 shrink-0 items-center gap-2 px-1">
               <Show when={hasThreadOff() && masterEnabled()}>
                 <Button variant="ghost" size="sm" disabled={busy()} onClick={() => void resetAll()}>
                   All on
                 </Button>
               </Show>
-            </header>
-
-            <ScrollArea class="max-h-[340px]">
-              <div class="flex flex-col gap-3 p-2">
-                <Show when={servers().length > 0}>
-                  <section class="flex flex-col gap-1">
-                    <div class="px-2 py-1 text-label text-ink-3">Servers</div>
-                    <For each={servers()} keyed={(server) => server.name}>
-                      {(server) => {
-                        const isSignedOut = () => signedOut(server());
-                        const globalOff = () => Boolean(server().off);
-                        const threadOff = () => disabledServers().has(server().name);
-                        const effectiveOn = () => masterEnabled() && !globalOff() && !isSignedOut() && !threadOff();
-                        const disabled = () => busy() || !masterEnabled() || globalOff() || isSignedOut();
-                        return (
-                          <div class="flex h-8 items-center justify-between gap-2 rounded-sm px-2 hover:bg-lifted/40">
-                            <div class="flex min-w-0 items-center gap-2">
-                              <Icon
-                                path={isSignedOut() || server().lastError ? glyphs.warn : glyphs.done}
-                                size={14}
-                                class={isSignedOut() || server().lastError ? "shrink-0 text-warn" : effectiveOn() ? "shrink-0 text-ink-2" : "shrink-0 text-ink-3"}
-                              />
-                              <span class={effectiveOn() ? "truncate text-row text-ink" : "truncate text-row text-ink-3"}>
-                                {server().name}
-                              </span>
-                              <Show when={server().tools.total > 0}>
-                                <span class="shrink-0 text-data text-ink-3">· {server().tools.on}</span>
-                              </Show>
-                            </div>
-                            <div class="flex shrink-0 items-center gap-2">
-                              <Show when={isSignedOut()}>
-                                <span class="text-label text-warn">Signed out</span>
-                              </Show>
-                              <Show when={!isSignedOut() && globalOff()}>
-                                <span class="text-label text-ink-3">Off</span>
-                              </Show>
-                              <Show when={!isSignedOut() && !globalOff() && threadOff()}>
-                                <span class="text-label text-ink-3">Off in thread</span>
-                              </Show>
-                              <Show when={!isSignedOut() && !globalOff()}>
-                                <Switch
-                                  aria-label={`Toggle ${server().name} in this thread`}
-                                  checked={!threadOff() && masterEnabled()}
-                                  disabled={disabled()}
-                                  onCheckedChange={(on) => void toggleSource("server", server().name, on)}
-                                />
-                              </Show>
-                            </div>
-                          </div>
-                        );
-                      }}
-                    </For>
-                  </section>
-                </Show>
-
-                <Show when={plugins().length > 0}>
-                  <section class="flex flex-col gap-1">
-                    <div class="px-2 py-1 text-label text-ink-3">Plugins</div>
-                    <For each={plugins()} keyed={(group) => group.plugin}>
-                      {(group) => {
-                        const globalOff = () => group().on === 0;
-                        const threadOff = () => disabledPlugins().has(group().plugin);
-                        const effectiveOn = () => masterEnabled() && !globalOff() && !threadOff();
-                        const disabled = () => busy() || !masterEnabled() || globalOff();
-                        return (
-                          <div class="flex h-8 items-center justify-between gap-2 rounded-sm px-2 hover:bg-lifted/40">
-                            <div class="flex min-w-0 items-center gap-2">
-                              <Icon
-                                path={glyphs.plugin}
-                                size={14}
-                                class={effectiveOn() ? "shrink-0 text-ink-2" : "shrink-0 text-ink-3"}
-                              />
-                              <span class={effectiveOn() ? "truncate text-row text-ink" : "truncate text-row text-ink-3"}>
-                                {group().plugin}
-                              </span>
-                              <span class="shrink-0 text-data text-ink-3">· {group().on}</span>
-                            </div>
-                            <div class="flex shrink-0 items-center gap-2">
-                              <Show when={globalOff()}>
-                                <span class="text-label text-ink-3">Off</span>
-                              </Show>
-                              <Show when={!globalOff() && threadOff()}>
-                                <span class="text-label text-ink-3">Off in thread</span>
-                              </Show>
-                              <Show when={!globalOff()}>
-                                <Switch
-                                  aria-label={`Toggle ${group().plugin} in this thread`}
-                                  checked={!threadOff() && masterEnabled()}
-                                  disabled={disabled()}
-                                  onCheckedChange={(on) => void toggleSource("plugin", group().plugin, on)}
-                                />
-                              </Show>
-                            </div>
-                          </div>
-                        );
-                      }}
-                    </For>
-                  </section>
-                </Show>
-
-                <Show when={!servers().length && !plugins().length}>
-                  <p class="px-2 py-3 text-row text-ink-3">No MCP sources configured yet.</p>
-                </Show>
-              </div>
-            </ScrollArea>
-
-            <footer class="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-edge-soft px-3">
-              <span class="text-label text-ink-3">Thread overrides</span>
-              <button
-                type="button"
-                class="text-label text-ink-2 transition-colors hover:text-ink"
+              <Button
+                variant="ghost"
+                size="sm"
+                class="ms-auto"
                 onClick={() => {
                   setOpen(false);
-                  router.navigate("/mcp");
+                  props.settings();
                 }}
               >
                 MCP settings →
-              </button>
+              </Button>
             </footer>
           </div>
         </Show>

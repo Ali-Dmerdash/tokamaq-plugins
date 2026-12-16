@@ -45,13 +45,40 @@ master–detail screen in the shell's main region.
 **Thread MCP popover** (`src/client/thread-popover.tsx`): in Chat and Code,
 a compact trigger sits in `Region.Footer` on the left, opposite the connection
 status. It shows the MCP mark, active source count and a live dot when
-the thread has an open MCP session. Clicking it opens a 368 px popover anchored
-above the trigger listing registered servers and plugin tool groups with
-one-click thread-scoped switches (narrowing global settings for that thread),
-an **All on** reset when any source is turned off in the thread, and a footer
-linking to **MCP settings →**.
+the thread has an open MCP session. Clicking it opens a 312 px popover anchored
+above the trigger (`surface-card`, `inset-ring-edge`, `shadow-float`, radius 12,
+4 px padding, no rules inside). Its switches narrow global settings for that
+thread only.
 
-Paper: [Flow · Multi-repo Code + Thread MCP](https://app.paper.design/file/01M71V1GDSWDYPVJ0VPPF6TVNZ/Pa12)
+- Header (32): "N sources in this thread" in `text-label text-ink-3`, and on
+  the right the tools those sources give agents ("130 tools") in `text-data`.
+  With MCP off in settings it reads "MCP is off globally" and has no count.
+- Sources: one list, registered servers first and then plugin tool groups, as
+  48 px two-line rows (radius 8, `bg-hover` under the pointer). The top line
+  is a 14 px mark in a 16 px cell (a check for a server, the amber warning for
+  a signed-out or failing one, the plugin mark for a plugin), the name in
+  `text-row`, a state word and the thread switch. The second line hangs under
+  the name in `text-data text-ink-3` and gives the kind and tool count:
+  "http · 44 tools", "stdio · 40 of 49 tools" when some are off in settings,
+  "plugin · 8 tools".
+- State words (12 px): "Signed out" and "Needs attention" in amber; "Off"
+  (off in settings) and "Off in thread" in `text-ink-3`. A signed-out source
+  and one that is off in settings have no switch, because a thread can only
+  narrow what settings allow. A source that does not reach the thread dims its
+  name to `text-ink-2`.
+- The list shows seven rows and then scrolls, fewer in a short window.
+- Footer (32): **All on** (ghost, small) on the left while a source is off in
+  this thread, and **MCP settings →** on the right, which closes the popover
+  and opens MCP settings.
+
+Escape and a click outside close the popover.
+
+Paper: [Thread · MCP sources](https://app.paper.design/file/01M71V1GDSWDYPVJ0VPPF6TVNZ/p-U-0/a2Z49)
+shows the popover in Chat. Its row layout follows the
+[Agents popover](https://app.paper.design/file/01M71V1GDSWDYPVJ0VPPF6TVNZ/Pb13/b2PYG)
+in Flow · Code workspace + multi-harness, with its status glyph replaced by the
+thread switch and a footer added for the two actions.
+[Flow · Multi-repo Code + Thread MCP](https://app.paper.design/file/01M71V1GDSWDYPVJ0VPPF6TVNZ/Pa12)
 shows the original floating proposal. The trigger now uses the shell footer.
 
 Tools start on. A registered server's tools are on as soon as Tokamaq lists
@@ -81,6 +108,9 @@ agents and may add an MCP availability notice to the existing turn details.
 - The thread trigger's geometry (24 px high, 12 px mark, 8 px radius, `text-data`
   count) is shared with the Sandbox trigger beside it: check
   [Sandbox](../sandbox/DESIGN.md) when it changes.
+- The thread popover opens beside Sandbox's and shares its card surface, edge
+  ring, float shadow and radius 12, but not its width or header: check
+  [Sandbox](../sandbox/DESIGN.md) when the shell of either popover changes.
 - Changes to tool outcomes or turn notices: check the agent work line and
   reply cards in [AI](../ai/DESIGN.md).
 - Changes to registered server forms or shortcuts: check keyboard navigation,

@@ -12,6 +12,12 @@ tools reach agents unless you turn them off. HTTP supports no authentication, a
 static bearer or OAuth. Registration secrets are write-only. Claude uses
 a private per-turn configuration file on POSIX. Codex receives the turn's
 bearer and caller grant through environment variables.
+
+On the local Runner, each tool list waits up to 2.5 seconds for external
+servers. Ready tools are returned together. A slow connection can finish in
+the background and appear on the next list request; agents that only ask
+once may need another turn to see it.
+
 In Ask first, Claude and Codex allow the specific MCP tools enabled for the
 turn. Shell commands still follow the agent's usual approval rules.
 

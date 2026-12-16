@@ -1,3 +1,10 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "@tokamaq/ui/theme.css" reference;
 @source "./";
+
+@theme inline {
+  /* The thread popover (Paper "Agents popover"): 312 wide. Its list shows seven
+     48 px rows before it scrolls, fewer when the window is too short for them. */
+  --container-thread-popover: 312px;
+  --max-height-thread-list: min(336px, calc(100dvh - 160px));
+}

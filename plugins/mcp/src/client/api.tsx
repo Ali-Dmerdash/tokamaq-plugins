@@ -1,4 +1,5 @@
 import { Match, Show, Switch as Choose, createSignal } from "solid-js";
+import { useRouter } from "@tokamaq/runtime/router";
 import { after, view } from "@tokamaq/sdk/client";
 import * as chat from "plugin:chat/client";
 import { Button, ScrollArea, Switch } from "@tokamaq/ui";
@@ -88,6 +89,12 @@ export const Settings = view({ route: "/", title: "MCP", icon: MCP_ICON }, () =>
   );
 });
 
+/** The thread popover with its way to MCP settings, this plugin's own view. */
+function ThreadMcpLauncher(props: { threadId: string }) {
+  const router = useRouter();
+  return <ThreadMcpFloating threadId={props.threadId} settings={() => router.navigate("/p/mcp")} />;
+}
+
 export const ThreadMcp = after(chat.find("ScrollArea"), (props) => (
-  <ThreadMcpFloating threadId={props.threadId} />
+  <ThreadMcpLauncher threadId={props.threadId} />
 ));
