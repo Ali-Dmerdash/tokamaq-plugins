@@ -7,7 +7,7 @@ publishes and imports no agent plugin: agents (`claude`, `codex`, the test
 ## What a person sees
 
 - The agent row under the composer box (Paper "Chat v7 · dark"): separate
-  pickers for agent, model, level (`effort`), speed, mode and permission
+  pickers for agent, model, level (`effort`), speed and permission
   level (Full access or Ask first). A picker hides when the agent offers
   nothing for it, and each one asks every agent for its `info` again as it
   opens, so an install or sign-in shows without a restart. A missing or
@@ -20,8 +20,8 @@ publishes and imports no agent plugin: agents (`claude`, `codex`, the test
   thread). A thread keeps its agent when that plugin is removed: the row says
   it isn't installed and Send waits. The agent picker always opens, so even a
   single agent is asked again. The new thread's stay in the window until its first Send; it
-  starts with this device's last agent, model, level, speed and mode, and always on
-  Full access. Each turn records what it used.
+  starts with this device's last agent, model and speed, on the level that model was
+  last on, and always on Full access. Each turn records what it used.
 - On Ask first, a question from the agent shows on the composer's tray above
   the prompt (Paper "System · rules", Composer anatomy, state "Needs you"):
   "🔒 Claude wants to run `git push origin feat/csv-export`" with Approve,
@@ -96,10 +96,17 @@ export default provide(ai.agent, { id: "codex", name: "Codex", info, start });
   them on this computer); `run.tasks([{ text, state }])`, `run.plan(markdown)`
   and `run.usage({ inputTokens, outputTokens, cachedInputTokens?, costUsd? })`,
   each replacing the last. See `src/contracts.ts`.
-- `info.models[].efforts` is the Level picker, `info.speeds` the Speed picker
-  and `info.modes` the Mode picker (a way of working such as Codex's plan
-  mode, not a speed); the first of each is the default, and an empty list
-  hides it. `run.effort`, `run.speed` and `run.mode` carry the picks.
+- `info.models[].efforts` is the Level picker: only the levels the agent's
+  program says that model takes. `info.models[].defaultEffort` is the level
+  the program starts the model on, when it says; without it the first is
+  used. When grouping previously separate model IDs, an agent can supply
+  `effortIds: { high: "carbon-high" }` on the grouped model. A saved ID
+  resolves to that model and level only if the level is still offered.
+  An exact current model ID always wins.
+  `info.speeds` is the Speed picker; the first is the default, and an
+  empty list hides it. `info.modes` is still reported (a way of working such
+  as Codex's plan mode), but the picker offers none: a turn runs in the first.
+  `run.effort`, `run.speed` and `run.mode` carry what the turn uses.
 - `run.sessionId` is given when the thread's last turn was this agent's on
   this device: carry it on if the program still has it. `run.history` is the
   full text of every earlier message (`{ role: "user" | "agent" | "note", name, text }`,

@@ -113,6 +113,8 @@ test("the Runner remembers a chosen folder and offers it again", async ({ contex
 
   const text = unique("Add a CSV export");
   await composer(page).fill(text);
+  // Picking a folder starts Runner discovery. Enter is intentionally ignored until Send is ready.
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   await composer(page).press("Enter");
   await expect(conversation(page).getByText(text, { exact: true })).toBeVisible();
   await expect(page.getByLabel(`Folder ${folder}`)).toBeVisible();

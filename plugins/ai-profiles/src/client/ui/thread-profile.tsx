@@ -111,7 +111,7 @@ export function PickerProfileColumn(props: PickerProps): JSX.Element {
         class="flex min-w-16 shrink-0 flex-col"
       >
         {/* ai's column title: 28 tall and centred, so "Profile" sits level with the titles beside it. */}
-        <div class="flex h-7 shrink-0 items-center gap-2 px-2 text-label text-ink-3 select-none">
+        <div class="flex h-title shrink-0 items-center gap-2 px-2 text-label text-ink-3 select-none">
           Profile
         </div>
         <Menu.RadioItem value={DEVICE} disabled={saving()} title="No profile: this device's own or managed setup">

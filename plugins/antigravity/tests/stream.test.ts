@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AGY_EFFORTS, DEFAULT_MODELS, launchArgs, parseFrame, parseModelsOutput, toUsage } from "../src/server/stream";
+import { launchArgs, parseFrame, parseModelsOutput, toUsage } from "../src/server/stream";
 
 test("launchArgs builds headless stream-json flags with model, effort, mode, and resume", () => {
   const args = launchArgs(
@@ -50,20 +50,74 @@ test("parseFrame parses init, step_update, and result frames and ignores non-JSO
   });
 });
 
-test("parseModelsOutput extracts listed models and falls back to defaults when empty", () => {
-  const parsed = parseModelsOutput("Fetching available models...\n- gemini-4-neon (Gemini 4 Neon)\n- gemini-3-flash - Gemini 3 Flash\n");
-  expect(parsed).toEqual([
-    { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: [...AGY_EFFORTS] },
-    { id: "gemini-3-flash", name: "Gemini 3 Flash", efforts: [...AGY_EFFORTS] },
+// What `agy models` 1.5.32 prints, stdout then stderr, captured from the CLI.
+const LISTED = [
+  "gemini-4-neon-high\tGemini 4 Neon (High)",
+  "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+  "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+  "gemini-4-neon-low\tGemini 4 Neon (Low)",
+  "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+  "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+  "gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+  "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+  "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)",
+  "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+  "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+  "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+  "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+  "gemini-pro-orchestrator-argon\tOrchestrator (Argon)",
+  "claude-opus-5-5-low\tClaude Opus 5.5 (Low)",
+  "claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)",
+  "claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+  "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)",
+  "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)",
+  "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
+].join("\n");
+
+test("the rows agy lists per level become one model each, offering exactly the listed levels", () => {
+  expect(parseModelsOutput(`Fetching available models...\n${LISTED}\n`)).toEqual([
+    { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+    { id: "gemini-4-carbon", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+    { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
+    // Listed without a level: agy refuses `--effort` for these, so none is offered.
+    { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: [] },
+    { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", efforts: [] },
+    { id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", efforts: [] },
+    { id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
+    { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"] },
   ]);
-  expect(parseModelsOutput("")).toEqual(DEFAULT_MODELS.map((m) => ({ ...m, efforts: [...m.efforts] })));
 });
 
-test("agy's listed TSV variants are fixed and launch without an effort flag", () => {
-  expect(parseModelsOutput("gemini-4-neon-low\tGemini 4 Neon (Low)")).toEqual([
-    { id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)", efforts: [] },
+test("a model agy lists once keeps its name and offers no level; nothing listed offers no model", () => {
+  expect(parseModelsOutput("- gemini-4-neon (Gemini 4 Neon)\n- gemini-3-flash - Gemini 3 Flash\n")).toEqual([
+    { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: [] },
+    { id: "gemini-3-flash", name: "Gemini 3 Flash", efforts: [] },
   ]);
-  const run = { access: "full", model: "gemini-4-neon-low", prompt: "hi", history: [], mode: undefined, launchSettings: undefined } as const;
-  expect(launchArgs({ ...run, effort: "high" })).not.toContain("--effort");
-  expect(launchArgs({ ...run, model: "gemini-4-neon", effort: "high" })).toContain("--effort");
+  // A row for the model itself beside its levels names it and adds no level.
+  expect(parseModelsOutput("gemini-4-neon-low\tNeon (Low)\ngemini-4-neon\tGemini 4 Neon\ngemini-4-neon-low\tNeon (Low)")).toEqual([
+    { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low"] },
+  ]);
+  expect(parseModelsOutput("")).toEqual([]);
+  expect(parseModelsOutput("Fetching available models...\n")).toEqual([]);
+});
+
+test("a turn names the model and its level the way agy checks them", () => {
+  const run = { access: "full", prompt: "hi", history: [], mode: undefined, launchSettings: undefined } as const;
+  const flags = (args: string[]) => ({
+    model: args.includes("--model") ? args[args.indexOf("--model") + 1] : undefined,
+    effort: args.includes("--effort") ? args[args.indexOf("--effort") + 1] : undefined,
+  });
+  // Every model and level the picker can offer from the listing launches as that pair.
+  for (const model of parseModelsOutput(LISTED))
+    for (const effort of model.efforts)
+      expect(flags(launchArgs({ ...run, model: model.id, effort }))).toEqual({ model: model.id, effort });
+  expect(flags(launchArgs({ ...run, model: "gemini-pro-orchestrator" }))).toEqual({
+    model: "gemini-pro-orchestrator",
+    effort: undefined,
+  });
+  // A thread that still stores a listed row from before: agy refuses `--effort` beside it.
+  expect(flags(launchArgs({ ...run, model: "gemini-4-neon-low", effort: "high" }))).toEqual({
+    model: "gemini-4-neon-low",
+    effort: undefined,
+  });
 });

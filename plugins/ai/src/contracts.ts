@@ -70,19 +70,26 @@ export interface Info {
      * Fable 5.2". The window drops a leading agent name anyway.
      */
     readonly name: string;
+    /** Only the levels the agent's program says this model takes; none hides the choice. */
     readonly efforts: readonly string[];
+    /**
+     * The level the program itself uses for this model when none is picked, when it says
+     * so (Codex's `defaultReasoningEffort`). One of `efforts`; without it the first is used.
+     */
+    readonly defaultEffort?: string;
+    /** Previous fixed model IDs by effort, for agents that now group variants together. */
+    readonly effortIds?: Readonly<Record<string, string>>;
     /** This model's own mark, when it differs from the agent's `icon`; same format. */
     readonly icon?: string;
   }[];
   /** The agent row's Speed picker (e.g. "standard", "fast"). */
   readonly speeds: readonly string[];
   /**
-   * The agent row's Mode picker, a way of working other than speed (e.g.
-   * Codex's "default" and "plan"). Most agents offer none.
+   * Execution modes supported by the agent. The composer uses the first (ordinary) mode.
    */
   readonly modes: readonly string[];
-  // For efforts, speeds and modes alike: the first is the default, and an
-  // empty list hides that picker.
+  // For efforts, speeds and modes alike: an empty list hides that picker. The first
+  // speed and mode are the defaults; a level's default is its model's `defaultEffort`.
 }
 
 export interface ManagedRelease {

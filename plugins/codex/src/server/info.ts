@@ -6,6 +6,7 @@ import {
 } from "./agent-start";
 import type { Info } from "plugin:ai/contracts";
 import { checkManagedConfig, managedSignInCommand } from "./managed";
+import { listModels } from "./models";
 import { AppServer, isRecord } from "./rpc";
 
 const MINIMUM_VERSION = "0.170.0";
@@ -85,45 +86,6 @@ async function readAccount(app: AppServer, deadline: number): Promise<Account> {
       }
     }
   }
-}
-
-type Model = {
-  model: string;
-  displayName: string;
-  hidden: boolean;
-  isDefault: boolean;
-  supportedReasoningEfforts: { reasoningEffort: string }[];
-  serviceTiers?: { id: string }[];
-};
-
-async function listModels(app: AppServer, deadline: number) {
-  const models: Model[] = [];
-  let cursor: string | null = null;
-  const seen = new Set<string>();
-  do {
-    const page: { data: Model[]; nextCursor: string | null } = await app.call("model/list", {
-      includeHidden: false,
-      cursor,
-    }, remaining(DISCOVERY_MS, deadline));
-    models.push(...page.data.filter((model) => !model.hidden));
-    cursor = page.nextCursor;
-    if (cursor && seen.has(cursor)) throw new Error("Codex returned a repeated model cursor");
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  const tiers = new Set(models.flatMap((model) => model.serviceTiers?.map(({ id }) => id) ?? []));
-  // With no catalog tiers there is no speed choice to show.
-  tiers.delete("default");
-  const speeds = tiers.size > 0 ? ["default", ...tiers] : [];
-  return {
-    speeds,
-    models: models
-      .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
-      .map((model) => ({
-        id: model.model,
-        name: model.displayName,
-        efforts: model.supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort),
-      })),
-  };
 }
 
 export async function listModes(app: AppServer, deadline: number) {

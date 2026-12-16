@@ -209,13 +209,22 @@ const info = runner.action({
       };
     }
 
+    const models = parseModelsOutput(result.stdout);
     return {
       ...clientProp,
       installed: true,
       signedIn: true,
       install: UNAVAILABLE.install,
       signIn: "",
-      models: parseModelsOutput(result.stdout),
+      // No stand-in list: a model or level `agy` did not print is one it may refuse.
+      ...(models.length === 0 && {
+        problem: { kind: "ModelsUnavailable" as const, message: "Could not load Antigravity models. Try again." },
+      }),
+      // Older threads kept the entire CLI ID instead of a separate effort.
+      models: models.map((model) => model.efforts.length ? {
+        ...model,
+        effortIds: Object.fromEntries(model.efforts.map((level) => [level, `${model.id}-${level}`])),
+      } : model),
       speeds: [],
       modes: [...AGY_MODES],
     };

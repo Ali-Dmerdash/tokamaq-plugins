@@ -167,60 +167,93 @@ Drawn from the page "Flow · AI turns & delegation (proposal)" (Paper file
 
 ### The agent picker
 
-The agent row holds one picker, drawn by the owner in the Paper file "Tokamaq — Directions"
-(artboard "6 · Thread · picker open"; the extra column is supplied by [AI Profiles](../ai-profiles/DESIGN.md)),
-restyled by the page "Flow · Contrast + agent picker (proposal)" (artboard "2 · Proposed";
-icons on "3 · Tokens", Picker icons).
+The agent row holds one picker. Its tones, hairline, search and icons come from the owner's
+page "Flow · Contrast + agent picker (proposal)" (artboard "2 · Proposed"; icons on "3 ·
+Tokens", Picker icons). Its layout follows the flow the owner pointed to (an agent rail, one
+agent's models, the levels beside them), drawn with Tokamaq's own menu. The extra column
+is supplied by [AI Profiles](../ai-profiles/DESIGN.md).
 
 - **Closed chip** (`PickerChip`): the agent's mark, the model, the effort meter and its
   level ("Opus 5.5 ▂▄▆ High"), then ⇅; no dots between them. It is the standard ghost
   `Menu.Trigger` (32 tall, fills while open). A missing or signed-out agent shows only its
   name; the row's line says why. Screen readers read "Agent: Claude · Opus 5.5 · High".
-- **At a glance** (`Glance` in `agent-row.tsx`): after the chip, the thread's mode (when
-  the agent offers one) and access level as quiet `text-ink-2` words with their icons in
-  `ink-3`, 32 tall, `px-2`. They only show; the picker changes them. Left out while the
-  agent cannot answer.
+- **At a glance** (`Glance` in `agent-row.tsx`): after the chip, the thread's access level
+  as quiet `text-ink-2` text with its icon in `ink-3`, 32 tall. It only shows; the picker
+  changes it. Left out while the agent cannot answer.
 - **Icons** (`ui/picker-icons.tsx`, 14 px, text colour): Effort is four rising bars, a
-  level filling its share (four levels fill one to four), empty bars at 20%; Mode is a
-  hammer for Build and a checklist for Plan (no icon for another mode); Access is an open
-  lock for Full access and a closed one for Ask first.
+  level filling its share (four levels fill one to four), empty bars at 20%; Speed is a
+  bolt; Access is an open lock for Full access and a closed one for Ask first.
 - **Popover**: opens 8 px above the composer tray, aligned to its start (the anchor is the
-  agent row's parent). It is the standard `Menu.Content` card (padding 4, radius 12).
+  agent row's parent). It is the standard `Menu.Content` card (padding 4, radius 12), 512
+  wide, parts 4 apart, and the same height whichever agent shows. In a window narrower than
+  that it is as wide as the window allows and the model column gives way.
 - **Search** (`PickerSearch`, top of the card): a borderless field, 32 tall, a 14 px search
   mark and "Search models" in `ink-3`, then a 1 px `edge` hairline. Focus moves to it as the
-  popover opens. It filters the agent and model column: an agent whose name matches keeps
-  all its models, otherwise only its matching models stay ("No models match." when none do).
-  Typed keys stay in the field; ↓ moves to the first row left, Enter picks it, ↑, Tab and
-  Escape reach the menu as usual.
-- **Columns** (`PickerColumns`, one element, side by side, 4 apart), with no column title
-  over the agents (the group keeps the name "Agent and model" for screen readers):
-  - Agents and models (at least 344 wide): each agent's mark and name (`text-label`,
-    medium, `ink-2`) as a 28 tall title, with how it is set up on this device ("Managed" or
-    "My own setup") quiet on the right, then its models as radio items (32 tall), indented
-    past the mark. Picking another agent's model switches agent and takes this device's last
-    picks for it. An agent that offers no model (signed out, not installed) is one item with
-    its name and setup word.
-  - "Effort" (152 wide): the picked model's levels, each with the effort meter; the picked
-    one in medium `ink`. Left out when the model has none.
-- **Setup tray** (`ClientSection`, when the selected agent supports managed clients): a tray
-  box (`bg-tray`, radius 8) with a radio choice between "Managed by Tokamaq" and "My own
-  setup" for this agent on this device, and one quiet line noting that switching starts a
-  fresh CLI session. Shown even while the agent is signed out so the person can switch or
-  sign in. When managed is on and the agent is installed but signed out, a Sign-in row sits
-  under it with the next step and a "Sign in" button (`signInManaged`, polling
-  `managedSignInStatus` for Codex's device address and code, with a copyable terminal command
-  fallback; while a first managed download is still running and no command exists yet, it says
-  "Preparing &lt;agent&gt;. The first download may take a few minutes; sign-in will open if needed.").
-  On Send, `ai` awaits `prepareManaged` (when offered) before starting the 60-second turn
-  start-up clock so a first download does not trip the start-up timeout.
-- **Bar** under the columns (40 tall, tray tone, radius 8, gap 12): Speed and Mode when the
-  agent offers them, the access level (Full access, Ask first), and on the right this
-  computer's mark and name in `ink-3`. Each is a row of radio items in `text-label` medium,
-  `ink-2` with the picked one in `ink`; Mode and Access carry their icons. Left out while
-  the agent cannot answer.
-- Every option is a menu radio item, so the popover stays open while several change; each
-  pick is stored at once (`choices:set`, or the new thread's window state) as before.
-- A long model list scrolls inside the columns; the bar stays in view.
+  popover opens. Typing lists the matches of every agent under the agents' names: an agent
+  whose name matches keeps all its models, otherwise only its matching models stay ("No
+  models match." when none do). Typed keys stay in the field; ↓ moves to the first row
+  left, Enter picks it, ↑, Tab and Escape reach the menu as usual.
+- **Columns** (`PickerColumns`, one element, side by side, 4 apart, 284 tall: a 28 title
+  and eight 32 rows; they give way in a short window):
+  - **Rail** (32 wide, the group "Agents"): one 32 square per agent with its 16 px mark,
+    named for screen readers and on hover. The selected fill marks whose models show; the
+    thread's own agent has the brighter mark (`ink`, the others `ink-3`). Picking a mark
+    only shows that agent's models: the thread changes when one of them is picked. It
+    starts on the thread's agent each time the popover opens.
+  - **Models** (312 wide, the group "Agent and model", the only part that scrolls): a 28
+    tall line with the agent's name in `text-label` `ink-3` and, at its end, its setup on
+    this device, which stays on top while the models scroll; then the models as radio items
+    (32 tall). The picked one has the selected fill, medium text and the check, and is
+    scrolled into view as the popover opens. A model that ran on this device before shows,
+    at the end of its row, the meter and level it was last on, in `text-label` `ink-3`.
+    Picking another agent's model switches agent and takes this device's last picks for
+    it. An agent that offers no model is one row with its name and why ("Signed out", "Not
+    installed", "Needs an update", "Not ready"); a managed one that only lacks its sign-in
+    has "Sign in" beside it, a menu item drawn as the small outline button.
+  - **Effort** (152 wide): the title "Effort" with the picked model's name at its end, then
+    exactly the levels the agent's program lists for that model, each with the meter; the
+    picked one as in the model column. The level the program itself starts the model on
+    says "Default" at its end, when the program tells (Codex does). A model with no levels
+    says "This model has no effort levels."; an agent none of whose models has any shows no
+    column.
+- **Setup** (`SetupMenu`, on every agent that supports managed clients): the quiet word
+  "Managed" or "My own setup" with ⇅ (24 tall, radius 8) opens a 256 wide menu card under
+  it: "Managed by Tokamaq" and "My own setup" as radio items, one quiet line that switching
+  starts a fresh CLI session, and "Sign out" for a signed-in managed agent. Picking one
+  closes the card.
+- **Sign-in** (`SignInPanel`): a tray box (`bg-tray`, radius 8) between the columns and the
+  bar, there only while a managed sign-in is under way (`signInManaged`, polling
+  `managedSignInStatus`): the address and code to enter, the field to paste an
+  authorization code into, or the terminal command to copy. While a first managed download
+  is still running and no command exists yet, it says "Preparing &lt;agent&gt;. The first
+  download may take a few minutes; sign-in will open if needed." It takes the columns'
+  width, never its own. On Send, `ai` awaits `prepareManaged` (when offered) before
+  starting the 60-second turn start-up clock so a first download does not trip the
+  start-up timeout.
+- **Bar** under the columns (40 tall, tray tone, radius 8, gap 4): Speed when the agent
+  offers it and the access level, then on the right this computer's mark and name in
+  `ink-3`, cut short when long. Each setting (`Setting`) is its value with its icon and ⇅
+  in `text-label` medium (32 tall, the menu item's look) and opens its options as radio
+  items in a menu card above it; picking one closes the card and leaves the popover open.
+  An agent's ordinary speed ("default") reads "Standard". Left out while the agent cannot
+  answer.
+- **No mode.** The picker offers no Build or Plan. A turn runs in the agent's ordinary mode
+  (the first it lists); a mode a thread stored earlier is not shown, stored again or sent.
+  Agents still report `modes`.
+- **Keys**: ↑ and ↓ run through the rail, the models, the levels and the bar in that
+  order. Enter, Space or → on a setting or a setup opens its options with focus inside;
+  Escape or ← closes them and returns to it. Escape on the popover closes it.
+- A model or a level is a menu radio item, so the popover stays open while several
+  change; each pick is stored at once (`choices:set`, or the new thread's window state).
+
+**A level belongs to its model.** The thread stores one level, its model's. This device
+also keeps the level each model was last on (`lastEfforts` in `lib/choices.ts`, by agent
+and model). Picking a model brings its own level back; the model left keeps the one it had.
+So Opus on High and Haiku on Low stay so while switching between them, in every thread and
+after the picker or the app is opened again. A model that never ran here takes the level
+in use when it offers that one, otherwise its default: the one its program names
+(`defaultEffort`), else its first. The turn is sent with exactly what the row shows, and
+each agent passes it to its program as that program takes it.
 
 The caller action `agents:list` takes an optional `threadId` for an open
 thread, or `draft: true` for the new-thread composer. The picker refreshes its
@@ -232,8 +265,8 @@ A turn that needs a newer app to run its hooks asks the person to "Update
 Tokamaq on this computer to send turns." If the app closes during a turn,
 the interrupted reply shows "Interrupted · Tokamaq was closed".
 
-An out-of-date model, level, speed or mode falls back to the first offered one
-(`shared/offered.ts`). With launch settings the CLI validates the choices;
+An out-of-date model or speed falls back to the first offered one and an out-of-date
+level to its model's default (`shared/offered.ts`). With launch settings the CLI validates the choices;
 AI does not use the ordinary personal catalog for the launch probe.
 
 A launch hook can supply environment variables and CLI arguments. List credential
@@ -279,7 +312,7 @@ All actions are in `plugins/ai/src/client/api.ts`.
 
 | Target (chat part)        | Action                               | What is drawn                                                                                                                            | File                                      | Paper artboard                                                                |
 | ------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------- |
-| `chat.find("box")`        | after                                | Agent row: the agent picker's chip (mark, model · effort, ⇅); a line on the right ("esc to stop" in the running window; "Messages wait for Ari's turn" for another member who can run here). Its popover opens above the tray      | `ui/agent-row.tsx`, `ui/agent-picker.tsx` | every `AI ·` artboard; open in `AI · picker open`                             |
+| `chat.find("box")`        | after                                | Agent row: the agent picker's chip (mark, model · effort, ⇅) and the access level; a line on the right ("esc to stop" in the running window; "Messages wait for Ari's turn" for another member who can run here). Its popover opens above the tray      | `ui/agent-row.tsx`, `ui/agent-picker.tsx` | every `AI ·` artboard; open in `AI · picker open`                             |
 | `chat.find("top")`        | prepend, while a question waits      | Permission card: lock, "Fake agent wants to run", the command in mono, Approve / Always allow this session / Decline / Cancel (keys 1–4) | `ui/permission-card.tsx`                  | `AI · permission question`                                                    |
 | `chat.find("SendButton")` | layer, while the thread's turn runs | Stop for anyone who sees the thread. Stop and send appears before it with a runnable draft; Stop escalates automatically after 3 s. If the turn is still active after 10 s, the running window offers Force stop as a fallback.                                                                                                        | `ui/turn-controls.tsx`                    | `AI · reply running`, `AI · permission question`                              |
 | `chat.find("body")`       | after, author's queued message        | Quiet Edit and Cancel buttons under the body                                                                                             | `ui/queued-message.tsx`                  | not drawn yet                                                                 |
@@ -338,13 +371,20 @@ the program path with the home prefix and email components obscured.
   unscoped discovery; Chat's `detail` part holds the working and idle details.
 - The picker's items are `Menu.RadioItem`s and its card is `Menu.Content`: their
   look (32 rows, the check, padding 4, radius 12) is `@tokamaq/ui`'s menu.
-- The column widths (`--container-models` 344, `--container-effort` 152 in
-  `src/client/styles.css`) set the popover's width; the bar can make it wider.
-- The `managed` `Chip` (`size="sm"`) sits beside the agent's name in `AgentModels`;
-  `ClientSection` sits between `PickerColumns` and `PickerSettings` and stays visible while
-  the agent is signed out, with copyable sign-in commands constrained to `max-w-models` so
-  they do not widen the popover. Check `AI · picker open` and [AI Profiles](../ai-profiles/DESIGN.md)
-  when changing picker layout.
+- The picker's sizes are in `src/client/styles.css`: the rail (32), `--container-models`
+  312 and `--container-effort` 152 set the popover's width, `--spacing-list` 284 the
+  columns' height, `--container-setup` 256 a setup card. The bar and the sign-in box take
+  the columns' width (`w-0 min-w-full`), so neither can widen the popover.
+- A title is `h-title` (`--spacing-title`, 28): the theme's scale has no `h-7`, which
+  draws nothing. [AI Profiles](../ai-profiles/DESIGN.md) defines the same token for its
+  "Profile" title, so change both together.
+- An extra column is a sibling of the rail, the models and "Effort" and must not scroll
+  them: it gets the columns' height. Check `AI · picker open` and AI Profiles' picker
+  artboards when changing the picker's layout.
+- The options behind a setting or a setup are `@ui-sdk/solid/menu`'s `MenuSub` parts with
+  `Menu.popupClass` and `Menu.itemClass`: `@tokamaq/ui`'s menu has no submenu of its own.
+  Their open state, like the rail's, is a `transient` signal: the plugin build keeps a
+  component's own signals across mounts, which would reopen them with the picker.
 - The Stop and send button shares the chat composer's Send row. Keep
   room for its draft action beside Stop and keep the agent row's status line clear.
 - The queued editor keeps chat's body and dashed outline. Check chat's
@@ -373,25 +413,29 @@ replace that check.
 
 ## Primitives used
 
-`Avatar` (steers), `Button`, `Collapsible` (Thinking uses its `quiet` trigger), `Icon`, `icons`, `Kbd`, `Menu` (the picker: `Trigger`, `Content`, `RadioGroup`, `RadioItem`), `rowVariants`,
+`Avatar` (steers), `Button`, `buttonVariants` (the picker's "Sign in"), `cn`, `Collapsible` (Thinking uses its `quiet` trigger), `Icon`, `icons`, `Kbd`, `Menu` (the picker: `Trigger`, `Content`, `RadioGroup`, `RadioItem`, `Item`, `Separator`, `popupClass`, `itemClass`, with `@ui-sdk/solid/menu`'s `MenuSub`, `MenuSubTrigger`, `MenuSubContent`, `MenuRadioItem` and `MenuItem`), `rowVariants`,
 `StatusIcon`, `Textarea` (queued editor), `Tooltip`; its own `AgentMark` and `Spinning`.
 
 ## Open questions
 
-- The owner's drawing shows Speed as segments on a darker track and Mode, access and
-  "Runs on" as small dropdowns. `@tokamaq/ui` has no segmented control or submenu for a
-  menu, and its menu items own their look, so the bar uses plain radio items side by side
-  (the check marks the pick) and "Runs on" names the caller’s computer. Turn actions use caller placement.
-- The drawing marks the picked row with a fill and medium text; the menu's radio item marks
-  it with its check only.
-- The popover is wider than drawn (about 686 against 512) because the bar's radio items
-  are wider than the drawn dropdowns, and a long model list can reach the top of the window.
+- The owner's "2 · Proposed" drawing lists every agent's models in one column, with Speed
+  as segments. The picker now shows one agent at a time behind a rail, after the owner's
+  later note, and Speed as a value that opens its options (`@tokamaq/ui` has no segmented
+  control). The drawing has not been redrawn to match; `AI · picker open` has.
+- The picked row and the row under the pointer or the keys share one tone on a card
+  (`bg-selected` and `bg-hover` are both `band` there); the check and medium text tell the
+  picked one apart.
+- A setting's options are 192 wide at least (the menu's `min-w-menu`), wider than "Full
+  access / Ask first" needs.
+- Claude's program names no default level, so a Claude model that never ran here and
+  cannot take the level in use starts on its first, "Low".
 - The per-thread scope argument on `agents:list` is pending owner confirmation.
   Picker choices on launched turns are still validated by the CLI.
-- The closed chip shows the model and effort only; speed, mode and the access level are
-  read in the popover.
-- The agent rows on every `AI ·` artboard and the whole `AI · picker open` artboard were
-  taken again from `feature/tkm-259` (TKM-259); the rest of those artboards is still the
-  earlier copy. The picker's computer shows "This Mac" in Paper, not the test computer's name.
+- The closed chip shows the model and effort only; the speed is read in the popover.
+- The agent rows on every `AI ·` artboard were taken from `feature/tkm-259` (TKM-259); the
+  rest of those artboards is still the earlier copy. The popover on `AI · picker open` was
+  redrawn by hand from the picker's own sizes and tones, with the three real agents, not
+  captured from a running app. The other artboards' agent rows still show the mode beside
+  the access level.
 - The Paper copy uses the test agent ("Fake agent", models named after
   replays such as "work"). Real agents show their own names and models.

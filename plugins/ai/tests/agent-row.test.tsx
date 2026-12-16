@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/dom";
+import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import userEvent from "@testing-library/user-event";
 import { render } from "@solidjs/web";
 import { afterEach, expect, test } from "vitest";
@@ -58,10 +58,15 @@ let queued: JsonValue = [];
 let shortcut: (() => void) | undefined;
 let runningHere: Promise<JsonValue> | undefined;
 const actions: string[] = [];
+/** What each `run:turn` was asked with: the choices as they reach the Runner. */
+const turnArgs: JsonValue[] = [];
 const mutations: string[] = [];
 const threadId = "chat/threads:fixture" as Id<"threads">;
 const turnId = "ai/turns:fixture" as Id<"turns">;
 let saved: JsonValue[] = [];
+/** With `live`, a `choices:set` becomes what `choices:get` answers, as on the server. */
+let live = false;
+const watching = new Set<(event: { value: JsonValue }) => void>();
 let remembered: JsonValue[] = [];
 let clientSwitches: JsonValue[] = [];
 let signInHandler: ((agentId: string) => Promise<JsonValue>) | undefined;
@@ -78,11 +83,19 @@ function client(): TokamaqClient {
       }
       if (name !== "ai/choices:set") throw new Error(`Unexpected mutation ${name}`);
       saved.push(args);
+      if (live) {
+        // As the server does: the thread's choices are what was set, and its readers hear of it.
+        const { threadId: _thread, ...picked } = args as Record<string, JsonValue>;
+        stored = picked;
+        for (const tell of watching) tell({ value: stored });
+      }
       return null;
     },
     subscribe: (name: string, _args: JsonValue, onEvent: (event: { value: JsonValue }) => void) => {
       queueMicrotask(() => onEvent({ value: answer(name) }));
-      return () => {};
+      if (name !== "ai/choices:get") return () => {};
+      watching.add(onEvent);
+      return () => watching.delete(onEvent);
     },
     query: async (name: string) => (name === "ai/turns:pending" ? active : answer(name)),
     action: async (name: string, args: { threadId?: string; draft?: boolean; messageId?: string; preferRemembered?: boolean; agentId?: string; client?: "own" | "managed" }) => {
@@ -92,8 +105,10 @@ function client(): TokamaqClient {
       if (name === "ai/working:list") return [];
       if (name === "ai/run:stop") return null;
       if (name === "ai/run:steer") return { error: null };
-      if (name === "ai/run:turn")
+      if (name === "ai/run:turn") {
+        turnArgs.push(args as JsonValue);
         return (args.messageId === sent.messageId && runningHere) || { turnId, state: "done" };
+      }
       if (name === "ai/agents:setClient") {
         clientSwitches.push({ agentId: args.agentId!, client: args.client! });
         installed = installed.map((entry) =>
@@ -188,6 +203,9 @@ function mount(threadId: string | undefined, connection = client()) {
   cleanups.push(() => {
     dispose();
     root.remove();
+    // Options left open when a test ends outlive their popover here: jsdom never finishes
+    // the exit they wait for. (A browser closes them with it.)
+    for (const stray of document.querySelectorAll("[role=menu]")) stray.remove();
   });
 }
 
@@ -207,9 +225,12 @@ afterEach(() => {
   active = null;
   queued = [];
   actions.length = 0;
+  turnArgs.length = 0;
   mutations.length = 0;
   runningHere = undefined;
   saved = [];
+  live = false;
+  watching.clear();
   remembered = [];
   clientSwitches = [];
   signInHandler = undefined;
@@ -296,6 +317,7 @@ test("a fresh check replaces a remembered draft agent's readiness without switch
   installed = [alternative, preferred];
   mount(undefined);
   await user.click(await screen.findByRole("button", { name: chip("Alternative · opus 5.5") }));
+  await user.click(rail("Fixture"));
   await user.click(within(await screen.findByRole("group", { name: "Fixture" })).getByRole("menuitemradio"));
   await user.keyboard("{Escape}");
   await screen.findByRole("button", { name: chip("Fixture · opus 5.5") });
@@ -511,14 +533,55 @@ async function open(name: RegExp) {
   return screen.findByRole("menu");
 }
 
-/** The radio items of one group in the open popover, as "label" or "label ✓" when checked. */
+/**
+ * The radio items of one group in the open popover, as "label" or "label ✓" when checked.
+ * A model's row is read without the level it keeps, which is drawn for the eye only.
+ */
 function choices(group: string) {
-  return [...screen.getByRole("group", { name: group }).querySelectorAll("[role=menuitemradio]")].map(
-    (item) => `${item.textContent}${item.getAttribute("aria-checked") === "true" ? " ✓" : ""}`,
-  );
+  return [...screen.getByRole("group", { name: group }).querySelectorAll("[role=menuitemradio]")].map((item) => {
+    const row = item.cloneNode(true) as Element;
+    for (const quiet of row.querySelectorAll("[aria-hidden=true]")) quiet.remove();
+    return `${row.textContent}${item.getAttribute("aria-checked") === "true" ? " ✓" : ""}`;
+  });
 }
 
-test("the picker is one popover: agent and model, effort, then speed, mode, access and the computer", async () => {
+/** The level a model's row shows it keeps ("High"), or undefined when it shows none. */
+function kept(model: string) {
+  return screen.getByRole("menuitemradio", { name: model }).querySelector("span[aria-hidden=true]")?.textContent;
+}
+
+/** An agent's mark on the picker's rail: picking it shows that agent's models. */
+const rail = (agent: string) =>
+  within(screen.getByRole("group", { name: "Agents" })).getByRole("menuitemradio", { name: agent });
+
+/** The focused row's text, without the level a model's row keeps for the eye. */
+function focused() {
+  const row = document.activeElement?.cloneNode(true) as Element | undefined;
+  for (const quiet of row?.querySelectorAll("[aria-hidden=true]") ?? []) quiet.remove();
+  return row?.textContent;
+}
+
+/** A setting's trigger in the open popover: it reads "<setting>: <value>" ("Speed: Fast"). */
+const setting = (name: string) => screen.getByRole("menuitem", { name: new RegExp(`^${name}: `) });
+
+/** Opens a setting's options from its trigger and gives them back as `choices` does. */
+async function options(name: string) {
+  // A plain click: without layout every trigger sits under the pointer at once, and the
+  // hover a real pointer adds would open another setting's options.
+  fireEvent.click(setting(name));
+  await screen.findByRole("group", { name });
+  return choices(name);
+}
+
+/** Picks one option of a setting; its options close again and the popover stays open. */
+async function choose(name: string, option: string) {
+  fireEvent.click(setting(name));
+  fireEvent.click(within(await screen.findByRole("group", { name })).getByRole("menuitemradio", { name: option }));
+  await waitFor(() => expect(screen.queryByRole("group", { name })).toBeNull());
+  expect(screen.getByRole("textbox", { name: "Search models" })).toBeTruthy();
+}
+
+test("the picker is one popover: the agents' rail, one agent's models, effort, then speed and access behind their values, and the computer", async () => {
   installed = [solo, other];
   stored = {
     agent: { id: "solo", name: "Solo" },
@@ -530,19 +593,123 @@ test("the picker is one popover: agent and model, effort, then speed, mode, acce
   mount("t1");
   // The closed chip: the agent's model without the agent's name, then the level.
   const menu = await open(chip("Solo · Opus 5.5 · High"));
-  // A search field on top; no column titles over the agents.
+  // A search field on top; no column title over the models.
   expect(screen.getByRole("textbox", { name: "Search models" })).toBeTruthy();
   expect(menu.textContent).not.toContain("Agent and model");
-  // Every agent with its models; the thread's model is checked.
-  expect(choices("Agent and model")).toEqual(["Opus 5.5 ✓", "Haiku 5.5", "opus 5.5"]);
+  // The rail lists every agent; the thread's is the one whose models show, its model checked.
+  expect(choices("Agents")).toEqual([" ✓", ""]);
+  expect(rail("Solo").getAttribute("aria-checked")).toBe("true");
+  expect(choices("Agent and model")).toEqual(["Opus 5.5 ✓", "Haiku 5.5"]);
+  // The levels are the picked model's, and the column says whose they are.
   expect(choices("Effort")).toEqual(["Low", "High ✓"]);
-  expect(choices("Speed")).toEqual(["Standard", "Fast ✓"]);
-  // The mode was never picked: the first one the agent offers.
-  expect(choices("Mode")).toEqual(["Build ✓", "Plan"]);
-  expect(choices("Access level")).toEqual(["Full access ✓", "Ask first"]);
+  expect(screen.getByRole("group", { name: "Effort" }).textContent).toContain("Opus 5.5");
+  // The bar shows each setting's value; its options stay folded until asked for.
+  expect(setting("Speed").textContent).toBe("Fast");
+  expect(setting("Access level").textContent).toBe("Full access");
+  expect(screen.queryByRole("group", { name: "Speed" })).toBeNull();
+  expect(await options("Speed")).toEqual(["Standard", "Fast ✓"]);
+  expect(await options("Access level")).toEqual(["Full access ✓", "Ask first"]);
   // The computer is named on its own, without "Runs on".
   expect(menu.textContent).toContain("This computer");
   expect(menu.textContent).not.toContain("Runs on");
+});
+
+test("the rail only shows another agent's models; the thread changes when one of them is picked", async () => {
+  installed = [solo, other];
+  stored = { agent: { id: "solo", name: "Solo" }, model: "opus", effort: "high", speed: "fast", access: "full" };
+  mount("t1");
+  await open(chip("Solo · Opus 5.5 · High"));
+  await user.click(rail("Other"));
+  expect(choices("Agent and model")).toEqual(["opus 5.5"]);
+  expect(screen.queryByRole("group", { name: "Solo" })).toBeNull();
+  // Looking is not picking: nothing is stored, and the levels are still the thread's model's.
+  expect(saved).toEqual([]);
+  expect(choices("Effort")).toEqual(["Low", "High ✓"]);
+  await user.click(screen.getByRole("menuitemradio", { name: "opus 5.5" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0]).toEqual({ threadId: "t1", agent: { id: "other", name: "Other" }, model: "opus", access: "full" });
+});
+
+test("a mode is neither offered nor sent: a thread that stored Plan runs the agent's ordinary mode", async () => {
+  installed = [solo];
+  stored = { agent: { id: "solo", name: "Solo" }, model: "opus", effort: "high", speed: "fast", mode: "plan", access: "full" };
+  const connection = client();
+  mount(threadId, connection);
+  const menu = await open(chip("Solo · Opus 5.5 · High"));
+  expect(screen.queryByRole("menuitem", { name: /^Mode/ })).toBeNull();
+  expect(menu.textContent).not.toMatch(/Plan|Build/);
+  await choose("Access level", "Ask first");
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0]).toEqual({
+    threadId,
+    agent: { id: "solo", name: "Solo" },
+    model: "opus",
+    effort: "high",
+    speed: "fast",
+    access: "ask",
+  });
+  // The turn is asked for without a mode either, so `run:turn` uses the first the agent lists.
+  turnArgs.length = 0;
+  await startTurn(connection, { ...sent, first: false, folder: "/fixture" });
+  expect(turnArgs).toHaveLength(1);
+  expect(turnArgs[0]).toMatchObject({ agentId: "solo", model: "opus", effort: "high", speed: "fast" });
+  expect(turnArgs[0]).not.toHaveProperty("mode");
+});
+
+test("each model keeps its own level: switching away and back, and opening the picker again, change nothing", async () => {
+  const two = {
+    id: "duo",
+    name: "Duo",
+    info: {
+      ...ready,
+      models: [
+        { id: "big", name: "Big", efforts: ["low", "medium", "high", "max"] },
+        { id: "small", name: "Small", efforts: ["low", "medium"], defaultEffort: "medium" },
+        { id: "plain", name: "Plain", efforts: [] },
+      ],
+    },
+  };
+  installed = [two];
+  stored = { agent: { id: "duo", name: "Duo" }, model: "big", effort: "low", access: "full" };
+  live = true;
+  const connection = client();
+  mount(threadId, connection);
+  await open(chip("Duo · Big · Low"));
+  const last = () => saved.at(-1) as { model: string; effort?: string };
+  const pickRow = async (name: string) => {
+    const before = saved.length;
+    await user.click(screen.getByRole("menuitemradio", { name }));
+    await waitFor(() => expect(saved).toHaveLength(before + 1));
+  };
+  await pickRow("Max");
+  expect(last()).toMatchObject({ model: "big", effort: "max" });
+  // Small never ran here and has no Max: it starts on the level its program names, not its first.
+  await pickRow("Small");
+  expect(last()).toMatchObject({ model: "small", effort: "medium" });
+  await pickRow("Low");
+  expect(last()).toMatchObject({ model: "small", effort: "low" });
+  // A model without levels sends none, and says so where the levels would be.
+  await pickRow("Plain");
+  expect(last()).not.toHaveProperty("effort");
+  expect(screen.getByText("This model has no effort levels.")).toBeTruthy();
+  // Back to each: its own level again, shown on its row beforehand.
+  expect(kept("Big")).toBe("Max");
+  expect(kept("Small")).toBe("Low");
+  await pickRow("Big");
+  expect(last()).toMatchObject({ model: "big", effort: "max" });
+  await pickRow("Small");
+  expect(last()).toMatchObject({ model: "small", effort: "low" });
+  // The level Small's program starts it on is marked while another is picked.
+  expect(within(screen.getByRole("menuitemradio", { name: /^Medium/ })).getByText("Default")).toBeTruthy();
+
+  // Closed and opened again, the thread still reads what was picked, and the turn is sent with it.
+  await user.keyboard("{Escape}");
+  await open(chip("Duo · Small · Low"));
+  expect(choices("Effort")).toEqual(["Low ✓", "MediumDefault"]);
+  expect(kept("Big")).toBe("Max");
+  turnArgs.length = 0;
+  await startTurn(connection, { ...sent, first: false, folder: "/fixture" });
+  expect(turnArgs[0]).toMatchObject({ agentId: "duo", model: "small", effort: "low" });
 });
 
 test("the picker's search takes typing at once, filters agents and models, and keeps the arrow keys", async () => {
@@ -557,10 +724,11 @@ test("the picker's search takes typing at once, filters agents and models, and k
   await user.keyboard("haiku");
   expect((search as HTMLInputElement).value).toBe("haiku");
   expect(choices("Agent and model")).toEqual(["Haiku 5.5"]);
-  // An agent's name keeps all its models.
+  // A search looks through every agent, not only the one on the rail; an agent's name keeps all its models.
   await user.clear(search);
   await user.keyboard("other");
   expect(choices("Agent and model")).toEqual(["opus 5.5"]);
+  expect(screen.getByRole("group", { name: "Other" })).toBeTruthy();
   await user.clear(search);
   await user.keyboard("nothing");
   expect(choices("Agent and model")).toEqual([]);
@@ -570,11 +738,11 @@ test("the picker's search takes typing at once, filters agents and models, and k
   await user.clear(search);
   await user.keyboard("haiku");
   await user.keyboard("{ArrowDown}");
-  expect(document.activeElement?.textContent).toBe("Haiku 5.5");
+  expect(focused()).toBe("Haiku 5.5");
   expect(document.activeElement?.hasAttribute("data-highlighted")).toBe(true);
   // The menu's own keys carry on from there: ↓ goes on to the effort column.
   await user.keyboard("{ArrowDown}");
-  expect(document.activeElement?.textContent).toBe("Low");
+  expect(focused()).toBe("Low");
 
   // Enter in the field picks the first match.
   search.focus();
@@ -602,11 +770,11 @@ test("a pick is stored on the thread as it is made, and another agent's model sw
     model: "opus",
     effort: "low",
     speed: "fast",
-    mode: "build",
     access: "ask",
   });
 
   // The same popover stays open for the next choice: Other's only model.
+  await user.click(rail("Other"));
   await user.click(screen.getByRole("menuitemradio", { name: "opus 5.5" }));
   await waitFor(() => expect(saved).toHaveLength(2));
   expect(saved[1]).toEqual({
@@ -631,11 +799,11 @@ test("a stored model, level or speed no longer offered falls back to the first o
   await open(chip("Solo · Opus 5.5 · Low"));
   expect(choices("Agent and model")).toEqual(["Opus 5.5 ✓", "Haiku 5.5"]);
   expect(choices("Effort")).toEqual(["Low ✓", "High"]);
-  expect(choices("Speed")).toEqual(["Standard ✓", "Fast"]);
+  expect(await options("Speed")).toEqual(["Standard ✓", "Fast"]);
   // What a change stores is the fallback too, never the retired values.
-  await user.click(screen.getByRole("menuitemradio", { name: "Plan" }));
+  await choose("Access level", "Ask first");
   await waitFor(() => expect(saved).toHaveLength(1));
-  expect(saved[0]).toMatchObject({ model: "opus", effort: "low", speed: "standard", mode: "plan" });
+  expect(saved[0]).toMatchObject({ model: "opus", effort: "low", speed: "standard", access: "ask" });
 });
 
 test("a scoped catalog keeps the thread's current agent until an offered agent is selected", async () => {
@@ -662,22 +830,29 @@ test("managed agent shows a managed tag, lets the person switch between managed 
   mount(threadId);
   const menu = await open(chip("Codex · opus 5.5"));
 
-  // Each agent's setup is a quiet word beside its name.
+  // Each agent's setup is a quiet word at the end of its name's line.
   expect(within(screen.getByRole("group", { name: "Codex" })).getByText("Managed")).toBeTruthy();
+  await user.click(rail("Claude"));
   expect(within(screen.getByRole("group", { name: "Claude" })).queryByText("Managed")).toBeNull();
   expect(within(screen.getByRole("group", { name: "Claude" })).getByText("My own setup")).toBeTruthy();
+  await user.click(rail("Codex"));
 
-  // Setup radio group and fresh session line.
-  expect(choices("Codex setup")).toEqual(["Managed by Tokamaq ✓", "My own setup"]);
+  // The setup choice and its note stay folded behind that word; neither agent needs a sign-in.
+  expect(menu.textContent).not.toContain("starts a fresh CLI session");
+  expect(screen.queryByRole("menuitem", { name: "Sign in" })).toBeNull();
+  expect(await options("Codex setup")).toEqual(["Managed by Tokamaq ✓", "My own setup"]);
   expect(menu.textContent).toContain("Switching between managed and your own setup starts a fresh CLI session.");
-  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  // A signed-in managed agent can be signed out from there.
+  expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeTruthy();
 
-  // Switch Codex to "My own setup".
+  // Switch Codex to "My own setup": its options close and its word changes.
   await user.click(screen.getByRole("menuitemradio", { name: "My own setup" }));
   await waitFor(() => expect(clientSwitches).toEqual([{ agentId: "codex", client: "own" }]));
-  await waitFor(() => expect(choices("Codex setup")).toEqual(["Managed by Tokamaq", "My own setup ✓"]));
+  await waitFor(() => expect(within(screen.getByRole("group", { name: "Codex" })).getByText("My own setup")).toBeTruthy());
   expect(within(screen.getByRole("group", { name: "Codex" })).queryByText("Managed")).toBeNull();
-  expect(within(screen.getByRole("group", { name: "Codex" })).getByText("My own setup")).toBeTruthy();
+  expect(await options("Codex setup")).toEqual(["Managed by Tokamaq", "My own setup ✓"]);
+  // The person's own setup is signed in outside Tokamaq.
+  expect(screen.queryByRole("menuitem", { name: "Sign out" })).toBeNull();
 });
 
 test("a signed-out managed Codex shows Sign in, polls device code, and refreshes on sign-in", async () => {
@@ -701,10 +876,12 @@ test("a signed-out managed Codex shows Sign in, polls device code, and refreshes
   expect(isHeld(composer(undefined))).toBe(true);
 
   await open(chip("Codex"));
-  expect(within(screen.getByRole("group", { name: "Codex" })).getByText("Managed")).toBeTruthy();
-  expect(choices("Codex setup")).toEqual(["Managed by Tokamaq ✓", "My own setup"]);
+  // The agent's one row says why it lists no model, and offers the sign-in beside its setup.
+  const row = screen.getByRole("group", { name: "Codex" });
+  expect(within(row).getByText("Signed out")).toBeTruthy();
+  expect(within(row).getByText("Managed")).toBeTruthy();
 
-  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await user.click(screen.getByRole("menuitem", { name: "Sign in" }));
   await screen.findByText("https://auth.openai.com/codex/device");
   expect(screen.getByText("ABCD-1234")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
@@ -715,7 +892,8 @@ test("a signed-out managed Codex shows Sign in, polls device code, and refreshes
     info: { ...ready, signedIn: true, client: "managed", signIn: command },
   }];
   finishLogin({ state: "signedIn", command });
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull());
+  await waitFor(() => expect(screen.queryByText("ABCD-1234")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Sign in" })).toBeNull());
   await waitFor(() => expect(isHeld(composer(undefined))).toBe(false));
 });
 
@@ -733,7 +911,7 @@ test("a signed-out managed Claude shows Sign in and falls back to the copyable t
   await open(chip("Claude"));
   expect(within(screen.getByRole("group", { name: "Claude" })).getByText("Managed")).toBeTruthy();
 
-  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await user.click(screen.getByRole("menuitem", { name: "Sign in" }));
   await screen.findByText(/Run this command in your terminal to sign in/);
   expect(screen.getByText(command)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Copy command" })).toBeTruthy();
@@ -761,7 +939,7 @@ test("joining an already-active managed Codex sign-in shows its device code and 
   await screen.findByText("Codex is signed out. Sign in, then come back.");
   await open(chip("Codex"));
 
-  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await user.click(screen.getByRole("menuitem", { name: "Sign in" }));
   await screen.findByText("https://auth.openai.com/codex/device");
   expect(screen.getByText("WXYZ-5678")).toBeTruthy();
   expect(screen.queryByText(/Run this command in your terminal/)).toBeNull();
@@ -773,7 +951,8 @@ test("joining an already-active managed Codex sign-in shows its device code and 
     info: { ...ready, signedIn: true, client: "managed", signIn: command },
   }];
   activeStatus = null;
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull(), { timeout: 2_000 });
+  await waitFor(() => expect(screen.queryByText("WXYZ-5678")).toBeNull(), { timeout: 2_000 });
+  await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Sign in" })).toBeNull(), { timeout: 2_000 });
   await waitFor(() => expect(isHeld(composer(undefined))).toBe(false), { timeout: 2_000 });
 });
 
@@ -793,7 +972,7 @@ test("signing in to managed Claude before its first download explains that it is
   await open(chip("Claude"));
   expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();
 
-  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await user.click(screen.getByRole("menuitem", { name: "Sign in" }));
   await screen.findByText("Preparing Claude. The first download may take a few minutes; sign-in will open if needed.");
   expect(screen.queryByText(/Finish sign-in in your browser/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();

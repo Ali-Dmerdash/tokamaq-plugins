@@ -148,7 +148,8 @@ test("the Profile title is ai's 28 px centred column title, level with the colum
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /Agent.*Device/ }));
     const title = await screen.findByText("Profile");
-    for (const part of ["h-7", "items-center", "text-label", "text-ink-3"]) {
+    // `h-title` is the 28 px both stylesheets define; the scale's `h-7` does not exist and drew nothing.
+    for (const part of ["h-title", "items-center", "text-label", "text-ink-3"]) {
       expect(title.classList.contains(part), part).toBe(true);
     }
   } finally {

@@ -44,14 +44,17 @@ export interface Info {
      */
     readonly name: string;
     readonly efforts: readonly string[];
+    /** The level the agent's program starts this model on, when it says; one of `efforts`. */
+    readonly defaultEffort?: string;
+    /** Previous fixed model IDs by effort, for agents that now group variants together. */
+    readonly effortIds?: Readonly<Record<string, string>>;
     /** This model's own mark, when it differs from the agent's `icon`; same format. */
     readonly icon?: string;
   }[];
   /** The agent row's Speed picker (e.g. "standard", "fast"). */
   readonly speeds: readonly string[];
   /**
-   * The agent row's Mode picker, a way of working other than speed (e.g.
-   * Codex's "default" and "plan"). Most agents offer none.
+   * Execution modes supported by the agent. The composer uses the first (ordinary) mode.
    */
   readonly modes: readonly string[];
   // For efforts, speeds and modes alike: the first is the default, and an

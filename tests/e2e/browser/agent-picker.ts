@@ -20,23 +20,48 @@ async function closePicker(page: Page) {
   await expect(page.getByRole("menu", { includeHidden: true })).toBeHidden();
 }
 
+/** The settings behind a value in the bar, and an agent's setup: their options open from a trigger. */
+const folded = (group: string) => group === "Speed" || group === "Access level" || group.endsWith(" setup");
+
 /**
- * Picks `option` in the picker's `group` and closes it again. The groups are each agent
- * by name (its models), "Effort", "Speed", "Mode" and "Access level". Resolves once the
- * pick is checked, which for an open thread means the server stored it.
+ * Brings `group`'s options into the open popover. The groups are each agent by name (its
+ * models, shown once its mark on the rail is picked), "Effort", and the folded ones:
+ * "Speed", "Access level" and "<agent> setup", opened from the trigger that reads
+ * "<group>: <value>".
+ */
+async function showGroup(page: Page, group: string) {
+  const menu = page.getByRole("menu").first();
+  const options = page.getByRole("group", { name: group, exact: true });
+  if (folded(group)) {
+    await menu.getByRole("menuitem", { name: new RegExp(`^${group}: `) }).click();
+  } else if (group !== "Effort" && (await options.count()) === 0) {
+    await menu
+      .getByRole("group", { name: "Agents", exact: true })
+      .getByRole("menuitemradio", { name: group, exact: true })
+      .click();
+  }
+  await expect(options).toBeVisible();
+  return options;
+}
+
+/**
+ * Picks `option` in the picker's `group` and closes it again. Resolves once the pick shows:
+ * checked in its column, or as the value on a folded group's trigger, which for an open
+ * thread means the server stored it.
  */
 export async function pickAgentOption(page: Page, group: string, option: string) {
   const menu = await openPicker(page);
-  const item = menu
-    .getByRole("group", { name: group, exact: true })
-    .getByRole("menuitemradio", { name: option, exact: true });
   // A refresh that lands after the entrance can still replace the row under the
-  // pointer; the locator finds the new row on the next try.
+  // pointer; the locators find the new row on the next try.
   await expect(async () => {
+    const item = (await showGroup(page, group)).getByRole("menuitemradio", { name: option, exact: true });
     await item.scrollIntoViewIfNeeded({ timeout: 2_000 });
     await expect(item).toBeInViewport({ timeout: 2_000 });
     await item.click({ timeout: 2_000 });
-    await expect(item).toHaveAttribute("aria-checked", "true", { timeout: 2_000 });
+    if (!folded(group)) await expect(item).toHaveAttribute("aria-checked", "true", { timeout: 2_000 });
+    else if (!group.endsWith(" setup"))
+      // Its options close on the pick; the trigger then reads the new value.
+      await expect(menu.getByRole("menuitem", { name: `${group}: ${option}`, exact: true })).toBeVisible({ timeout: 2_000 });
   }).toPass();
   await closePicker(page);
 }
@@ -48,14 +73,17 @@ export async function expectAgentOptions(
   absent: readonly string[] = [],
 ) {
   const menu = await openPicker(page);
-  for (const [group, option] of Object.entries(picked))
+  for (const [group, option] of Object.entries(picked)) {
     await expect(
-      menu
-        .getByRole("group", { name: group, exact: true })
-        .getByRole("menuitemradio", { name: option, exact: true }),
+      (await showGroup(page, group)).getByRole("menuitemradio", { name: option, exact: true }),
     ).toHaveAttribute("aria-checked", "true");
-  for (const group of absent)
+    // A folded group's options cover the bar: close them before the next one.
+    if (folded(group)) await page.keyboard.press("Escape");
+  }
+  for (const group of absent) {
     await expect(menu.getByRole("group", { name: group, exact: true })).toHaveCount(0);
+    if (folded(group)) await expect(menu.getByRole("menuitem", { name: new RegExp(`^${group}: `) })).toHaveCount(0);
+  }
   await closePicker(page);
 }
 

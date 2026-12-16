@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Icon } from "@tokamaq/ui";
 import type { Access } from "../lib/choices";
-import { lockIcon, tasksIcon } from "../lib/icons";
+import { lockIcon } from "../lib/icons";
 
 /**
  * The picker's value icons (Paper "Flow · Contrast + agent picker (proposal)", Picker
@@ -39,26 +39,20 @@ export function EffortMeter(props: { effort: string; efforts: readonly string[];
   );
 }
 
-/** Build is a hammer, Plan a checklist; another mode has no icon. */
-export function ModeIcon(props: { mode: string; class?: string }): JSX.Element {
+/** Speed is a bolt, whichever speed is picked. */
+export function SpeedIcon(props: { class?: string }): JSX.Element {
   return (
-    <Show when={props.mode === "build" || props.mode === "plan"}>
-      <Show
-        when={props.mode === "build"}
-        fallback={<Icon path={tasksIcon} size={14} class={`shrink-0 ${props.class ?? ""}`} />}
-      >
-        <svg
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          class={`size-mark shrink-0 ${props.class ?? ""}`}
-        >
-          <path d="M13.5 3.5L20.5 10.5L17.5 13.5L10.5 6.5Z" stroke-width="2" stroke-linejoin="round" />
-          <path d="M12.5 11.5L4.5 19.5" stroke-width="2.5" stroke-linecap="round" />
-        </svg>
-      </Show>
-    </Show>
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linejoin="round"
+      class={`size-mark shrink-0 ${props.class ?? ""}`}
+    >
+      <path d="M13 3L5 13.5H11.5L10.5 21L19 10H12.5L13 3Z" />
+    </svg>
   );
 }
 

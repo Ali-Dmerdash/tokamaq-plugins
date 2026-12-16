@@ -3,10 +3,16 @@
 @import "@tokamaq/ui/theme.css" reference;
 @source "./";
 
-/* The agent picker's two fixed widths (Paper artboard "6 · Thread · picker open"): the agent and
-   model column is at least this wide and the effort column is exactly this wide, so the
-   popover is as wide as its columns and grows when another column joins them. */
+/* The agent picker's fixed sizes. The rail (32), the agent and model column and the effort
+   column make the popover 512 wide (4 + 32 + 4 + 312 + 4 + 152 + 4); a column another plugin
+   adds makes it wider, and the model column gives way in a window too narrow for all. The
+   columns are 284 tall, a title and eight rows, whichever agent shows, and give way in a
+   short window. An agent's setup options are 256 wide. */
 @theme inline {
-  --container-models: 344px;
+  --container-models: 312px;
   --container-effort: 152px;
+  --container-setup: 256px;
+  --spacing-list: 284px;
+  /* A column's or an agent's title: 28 tall, between the 24 and 32 of the scale. */
+  --spacing-title: 28px;
 }

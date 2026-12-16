@@ -14,4 +14,6 @@
   --container-accounts: 536px;
   /* The 2 px between the card's four 24 px icon buttons, as drawn (TKM-265). */
   --spacing-hair: 2px;
+  /* The agent picker's column title (ai's `--spacing-title`): "Profile" sits level with "Effort". */
+  --spacing-title: 28px;
 }

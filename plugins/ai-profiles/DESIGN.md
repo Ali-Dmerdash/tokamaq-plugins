@@ -216,7 +216,7 @@ ink-3 (the number of threads that have picked that profile).
   choosing it calls `thread-profiles:clear`, which removes the thread's pick
   and the caller's saved last pick, so the next draft starts on the device
   too. The column's "Profile" title is ai's 28 px centred column title
-  (`h-7`, `items-center`), level with the titles beside it. A pick or clear
+  (`h-title`, the 28 px both stylesheets define as `--spacing-title`, and `items-center`), level with the titles beside it. A pick or clear
   refreshes the scoped catalog quietly (`refreshCatalog(false)`), never with
   the "Checking agents…" hold. If the thread's agent isn't offered — or the
   selected profile offers no agents at all — the row stays mounted (ai's
