@@ -18,6 +18,7 @@ import {
   type Helper,
   type Turn,
 } from "../lib/replies";
+import { hasSteers } from "../lib/steers";
 import { AgentMark } from "./agent-mark";
 import { DelegatedGroup, DelegatedResults } from "./delegated";
 import { MotionPanel } from "./motion-panel";
@@ -40,7 +41,11 @@ import { AllSteps, StepRow, elapsed } from "./steps";
  */
 export function ReplyWork(props: MessageProps): JSX.Element {
   const client = useClient();
-  const turn = useTurn(client, props);
+  const reply = useTurn(client, props);
+  const turn = () => {
+    const current = reply();
+    return current && live(current) && hasSteers(current) ? undefined : current;
+  };
   return (
     <Show when={turn()}>
       {(t) => (
@@ -54,7 +59,7 @@ export function ReplyWork(props: MessageProps): JSX.Element {
   );
 }
 
-function live(turn: Turn): boolean {
+export function live(turn: Turn): boolean {
   return turn.state === "running" || turn.state === "waiting";
 }
 
@@ -70,7 +75,7 @@ function Spine(): JSX.Element {
   );
 }
 
-function LiveWork(props: { client: TokamaqClient; turn: Accessor<Turn> }): JSX.Element {
+export function LiveWork(props: { client: TokamaqClient; turn: Accessor<Turn> }): JSX.Element {
   const turn = () => props.turn();
   const now = useClock(() => true);
   /** Every step, opened from the fold or the live head's chevron; the recent rows step aside meanwhile. */

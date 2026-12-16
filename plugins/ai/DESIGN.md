@@ -301,7 +301,9 @@ splits its text there, trims the blank line around the split, and never
 splits inside a code fence (a steer sent inside one moves after the fence's
 closing line). A steer still on its way to the agent shows at the end of the
 text so far. Turns stored before offsets draw their steers after the text,
-in the same look. Replies without steers keep chat's own body.
+in the same look. During a live turn the work row follows the newest steer,
+before the next reply text. The settled summary stays above the whole reply.
+Replies without steers keep chat's own body.
 
 It also turns chat's Send off with `holdSend` while the thread's agent is
 unavailable, and listens to `onSent` / `onDraftSubmit`. The same status line

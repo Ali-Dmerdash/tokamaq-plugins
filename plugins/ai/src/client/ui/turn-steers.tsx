@@ -1,8 +1,9 @@
-import { For, Match, Show, Switch } from "solid-js";
+import { createMemo, For, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useClient } from "@tokamaq/sdk/client";
 import { Avatar, Icon } from "@tokamaq/ui";
 import type { MessageProps } from "plugin:chat/client";
+import { LiveWork, live } from "./reply-work";
 import { ReplyText } from "./reply-text";
 import { steerIcon } from "../lib/icons";
 import { useTurn } from "../lib/replies";
@@ -17,7 +18,8 @@ import { steeredBody } from "../lib/steers";
  * Steers belong to the reply, even after the agent stops or the window reloads.
  */
 export function SteeredBody(props: MessageProps): JSX.Element {
-  const turn = useTurn(useClient(), props);
+  const client = useClient();
+  const turn = useTurn(client, props);
   const pieces = (text: string) => {
     const t = turn();
     return t ? steeredBody(text, t) : [];
@@ -26,20 +28,31 @@ export function SteeredBody(props: MessageProps): JSX.Element {
     <div data-part="body" class="flex max-w-read flex-col gap-4">
       {/* By position, so streamed text updates its piece in place instead of redrawing it. */}
       <ReplyText reply={props} turnId={turn()?._id}>
-        {(text) => (
-          <For each={pieces(text())} keyed={false}>
-            {(piece) => (
-              <Switch>
-                <Match when={piece().kind === "text"}>
-                  <div class="text-read break-words whitespace-pre-wrap text-ink">{piece().text}</div>
-                </Match>
-                <Match when={piece().kind === "steer"}>
-                  <Steer text={piece().text} sender={turn()?.sender.name ?? "You"} />
-                </Match>
-              </Switch>
-            )}
-          </For>
-        )}
+        {(text) => {
+          const body = createMemo(() => pieces(text()));
+          const lastSteer = createMemo(() => body().findLastIndex((part) => part.kind === "steer"));
+          const active = () => {
+            const current = turn();
+            return current && live(current) ? current : undefined;
+          };
+          return (
+            <For each={body()} keyed={false}>
+              {(piece, index) => (
+                <Switch>
+                  <Match when={piece().kind === "text"}>
+                    <div class="text-read break-words whitespace-pre-wrap text-ink">{piece().text}</div>
+                  </Match>
+                  <Match when={piece().kind === "steer"}>
+                    <Steer text={piece().text} sender={turn()?.sender.name ?? "You"} />
+                    <Show when={index === lastSteer() && active()}>
+                      {(running) => <div data-part="work"><LiveWork client={client} turn={running} /></div>}
+                    </Show>
+                  </Match>
+                </Switch>
+              )}
+            </For>
+          );
+        }}
       </ReplyText>
     </div>
   );

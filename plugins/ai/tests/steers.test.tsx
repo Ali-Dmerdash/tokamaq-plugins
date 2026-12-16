@@ -138,3 +138,17 @@ test("the usage line shows real counts and is gone at 0 in and 0 out", async () 
   mount(ReplyCards, "Done");
   expect((await screen.findByLabelText("Usage")).textContent).toBe("12.4k in · 1.1k out · $0.04");
 });
+
+test("only the newest steer has the live work row below it", async () => {
+  turn = {
+    state: "running", startedAt: Date.now(), actions: 1, sender: { id: "u", name: "Sam", device: "d" },
+    current: { type: "tool", kind: "command", title: "pnpm build", startedAt: Date.now() },
+    steers: ["Check it", "Build it"], steerOffsets: [3, 6],
+  };
+  const root = mount(SteeredBody, "OneTwoThree");
+  await screen.findByText("Build it");
+  const heads = root.querySelectorAll("[data-part=live-head]");
+  expect(heads).toHaveLength(1);
+  expect(root.textContent!.indexOf("Build it")).toBeLessThan(root.textContent!.indexOf("pnpm build"));
+  expect(root.textContent!.indexOf("pnpm build")).toBeLessThan(root.textContent!.indexOf("Three"));
+});
