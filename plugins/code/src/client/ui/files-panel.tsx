@@ -233,7 +233,7 @@ export function FilesPanel(props: { readonly threadId: Id<"threads">; readonly r
     <section
       aria-label="Files"
       data-part="files-panel"
-      class="@container flex h-full min-h-0 flex-1 surface-stage"
+      class="@container flex h-full min-h-0 flex-1"
     >
       <div data-part="code-pane" class="flex min-w-0 flex-1 flex-col">
         <div class="flex h-12 shrink-0 items-center gap-1 px-2">

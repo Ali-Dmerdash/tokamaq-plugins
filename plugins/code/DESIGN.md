@@ -104,8 +104,9 @@ Chat. See “Code · review panel”.
   With a switched branch or detached HEAD, check that the chip still leaves room
   for the title. In the missing state check space for Restore and Locate alongside
   [Code Sync](../code-sync/DESIGN.md)’s version chip.
-- The Files panel: keep the search field and the tree heading level. When
-  the tree hides, keep the close button beside search.
+- The Files panel: keep the root transparent so the shell’s inset hairline
+  stays visible around the panel. Keep search level with the tree heading.
+  When the tree hides, keep the close button beside search.
 - Diff colours (`added`, `removed`, `diff-added`, `diff-removed`) and
   `text-code`: tokens in `packages/ui/src/theme.css`; light theme values too.
 - The skipped-files list in `SnapshotNotice` (its unnamed `div`): [Code
