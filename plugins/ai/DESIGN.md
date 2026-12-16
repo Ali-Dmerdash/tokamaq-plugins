@@ -84,7 +84,8 @@ falls back to the person's own setup; see
 ## Screens
 
 The AI rail view (`src/client/ui/agents-page.tsx`, Paper: AI · Agents) lists
-agents on this machine. Each row shows the provider mark, setup, CLI version
+agents on this machine. Its 16px icon pairs a four-point sparkle with a smaller
+one at the top right. Each row shows the provider mark, setup, CLI version
 and account state. Check for updates asks each managed provider for its stable
 release. Install and Update apply only to the selected managed copy. Each download
 locks its own row and shows Installing… or Updating…; other agents can download

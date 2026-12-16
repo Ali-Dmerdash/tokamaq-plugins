@@ -2,8 +2,8 @@
 
 The plugins for [Tokamaq](https://github.com/pixelscortex/tokamaq). The app
 ships with no plugins: it loads whatever builds are in its **plugins folder**.
-This repository builds and installs `chat`, `ai`, `code`, `claude`, `codex`,
-`basic-auth`, `antigravity`, `code-sync`, `mcp`, `agent-proxy` and `ai-profiles`.
+The desktop defaults are `chat`, `ai`, `code`, `claude`, `codex`, `antigravity`
+and `mcp`. Password, Agent Proxy, AI Profiles and Code Sync are opt-in.
 
 For the API v2 launch set, follow the [stopped-copy upgrade and recovery guide](scripts/migration/README.md)
 before replacing existing builds. Code Sync is outside that migration.
@@ -36,9 +36,10 @@ This repository is the only home of the plugins: Tokamaq no longer has a
 ## Install
 
 ```sh
-./install.sh                # build and install every plugin
-./install.sh hello          # only the named plugins
-./install.sh --dev hello    # into the dev (debug) build's plugins folder
+./install.sh                          # install the desktop defaults
+./install.sh basic-auth               # add Password
+./install.sh agent-proxy ai-profiles  # add AI Profiles and its proxy
+./install.sh --dev ai                 # only AI, into the dev build
 ```
 
 For each plugin it builds `plugins/<id>`, then places the build at

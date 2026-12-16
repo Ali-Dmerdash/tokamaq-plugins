@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds plugins and installs them into the Tokamaq app's plugins folder.
 #
-#   ./install.sh              build and install every plugin
+#   ./install.sh              build and install the desktop defaults
 #   ./install.sh hello        build and install the named plugins
 #   ./install.sh --dev hello  install into the dev (debug) build's plugins folder
 #

@@ -1,3 +1,7 @@
+/** AI view: two glints, distinct from any individual agent or provider. */
+export const aiIcon =
+  "M10 3C11.6 10 12.5 11 19 12.5C12.5 14 11.6 15 10 22C8.4 15 7.5 14 1 12.5C7.5 11 8.4 10 10 3ZM19 1L20.15 3.85L23 5L20.15 6.15L19 9L17.85 6.15L15 5L17.85 3.85Z";
+
 // Remix Icon 4.9.1 (Apache-2.0) as single-colour 24 × 24 paths.
 /** The agent's mark in the agent row: an asterisk, for any agent (no vendor logos, no persona). */
 export const agentIcon =

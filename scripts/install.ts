@@ -7,7 +7,7 @@
  * To install a plugin is to place its build at `<plugins folder>/<id>`.
  *
  * Steps:
- *   1. Build every named plugin (all of them when none is named), owners
+ *   1. Build the named plugins (or the desktop defaults), owners
  *      before the plugins that depend on them. Any failed build stops the run
  *      before anything is copied, so the installed builds keep working.
  *   2. Place each build in one step: copy it to a dot-named folder inside the
@@ -26,6 +26,7 @@ import { cp, mkdir, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { desktopDefaults } from "./launch.ts";
 import {
   allPlugins, buildPlugins, deleteTree, dependencyOrder, pluginsSource, repo, tokamaqCheckout, type Plugin,
 } from "./plugin-build.ts";
@@ -224,7 +225,7 @@ async function reload(app: App, id: string, target: string): Promise<string | nu
 const checkout = tokamaqCheckout();
 const plugins = await allPlugins();
 for (const id of named) if (!plugins.has(id)) fail(`no plugin "${id}" in ${pluginsSource}`);
-const chosen = dependencyOrder(named.length ? named : [...plugins.keys()].sort(), plugins);
+const chosen = dependencyOrder(named.length ? named : desktopDefaults, plugins);
 if (!chosen.length) fail(`no plugins found in ${pluginsSource}`);
 
 console.log(`Tokamaq checkout: ${checkout}`);

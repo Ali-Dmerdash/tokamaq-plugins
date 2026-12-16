@@ -3,7 +3,7 @@ import { useClient, view } from "@tokamaq/sdk/client";
 import { Button, Icon, Menu, ScrollArea } from "@tokamaq/ui";
 import { createSignal, For, Show } from "solid-js";
 import { agents, api, notice, refreshAgents, type AgentEntry } from "../lib/agents";
-import { agentIcon, expandIcon } from "../lib/icons";
+import { aiIcon, expandIcon } from "../lib/icons";
 import { windowAction } from "../lib/window-actions";
 import { signInOf, signOutManaged, startManagedSignIn, switchClient } from "../lib/managed";
 import { AgentMark } from "./agent-mark";
@@ -11,7 +11,7 @@ import { ManagedSignInRow } from "./agent-picker";
 
 type Status = { version: string; available: string; missing: boolean; checked: boolean };
 
-export const Agents = view({ route: "/", title: "AI", icon: agentIcon }, () => {
+export const Agents = view({ route: "/", title: "AI", icon: aiIcon }, () => {
   const client = useClient();
   const [busy, setBusy] = createSignal("");
   const [downloads, setDownloads] = createSignal<ReadonlySet<string>>(new Set());
