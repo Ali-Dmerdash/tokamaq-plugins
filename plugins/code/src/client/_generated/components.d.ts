@@ -79,7 +79,7 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "label": [["CodeSidebar" | "nav" | "Dialog.Root" | "Dialog.Content" | "form" | "div", P6], ["CodeSidebar" | "nav" | "Dialog.Root" | "Dialog.Content" | "form" | "div", P6], ["CodeSidebar" | "nav" | "Dialog.Root" | "Dialog.Content" | "form" | "div", P6], ["CodeSidebar" | "nav" | "Dialog.Root" | "Dialog.Content" | "form" | "div", P6], ["WorktreeChoice" | "div", P23]];
   "Input": [["CodeSidebar" | "nav" | "Dialog.Root" | "Dialog.Content" | "form" | "div", P6], ["CodeSidebar" | "nav" | "Dialog.Root" | "Dialog.Content" | "form" | "div", P6], ["WorktreeChoice" | "div" | "label", P23], ["WorktreeRecovery" | "Dialog.Root" | "Dialog.Content" | "form", P24, {"aria":{"label":"Worktree folder path"}}]];
   "Dialog.Close": [["CodeSidebar" | "nav" | "Dialog.Root" | "Dialog.Content" | "form" | "div", P6, {"type":"button"}], ["WorktreeRecovery" | "Dialog.Root" | "Dialog.Content" | "form" | "div", P24]];
-  "StatusIcon": P11;
+  "ThreadStatusSlot": P11;
   "files-panel": [["FilesPanel", P16, {"aria":{"label":"Files"}}]];
   "header": P16;
   "aside": P16;
@@ -103,4 +103,4 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "ReviewPanelMount": [[never, P21]];
   "WorktreeChoice": [[never, P23]];
   "WorktreeRecovery": [[never, P24]];
-}, { "ChatFileLinkListener":P16; "CodeSidebar":P6; "BranchChip":P21; "ReviewToggle":P21; "FilesPanel":P16; "code-workspace":"section"; "CodeThreadStage":P3; "CardText":P5; "Counts":P13; "project-group":"section"; "CodeThreadRow":P11; "files-panel":"section"; "file-viewer-code":"div"; "WorktreeRecovery":P24 } & A<typeof import("@tokamaq/sdk/client"), "Region.Sidebar"|"Region.Header"|"Region.Panel"> & A<typeof import("@tokamaq/ui"), "Icon"|"ScrollArea"|"Row"|"Button"|"Dialog.Root"|"Dialog.Backdrop"|"Dialog.Content"|"Dialog.Title"|"Dialog.Description"|"Input"|"Dialog.Close"|"StatusIcon"|"Chip"> & A<typeof import("plugin:chat/client"), "Composer"|"Message"|"InlineCommentBox">>;
+}, { "ChatFileLinkListener":P16; "CodeSidebar":P6; "BranchChip":P21; "ReviewToggle":P21; "FilesPanel":P16; "code-workspace":"section"; "CodeThreadStage":P3; "CardText":P5; "Counts":P13; "project-group":"section"; "CodeThreadRow":P11; "files-panel":"section"; "file-viewer-code":"div"; "WorktreeRecovery":P24 } & A<typeof import("@tokamaq/sdk/client"), "Region.Sidebar"|"Region.Header"|"Region.Panel"> & A<typeof import("@tokamaq/ui"), "Icon"|"ScrollArea"|"Row"|"Button"|"Dialog.Root"|"Dialog.Backdrop"|"Dialog.Content"|"Dialog.Title"|"Dialog.Description"|"Input"|"Dialog.Close"|"Chip"> & A<typeof import("plugin:chat/client"), "Composer"|"Message"|"ThreadStatusSlot"|"InlineCommentBox">>;

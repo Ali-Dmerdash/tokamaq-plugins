@@ -2,7 +2,7 @@ import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { Id, TokamaqClient } from "@tokamaq/sdk";
 import { auth, useClient, useQuery, useShortcuts } from "@tokamaq/sdk/client";
-import { holdSend, type ComposerProps } from "plugin:chat/client";
+import { holdSend, isDesktopWindow, type ComposerProps } from "plugin:chat/client";
 import { errorText } from "../../shared/turn-shared";
 import {
   agentCatalog,
@@ -105,6 +105,9 @@ function OpenThreadRow(props: {
   const stored = useQuery(props.client, api.choices.get, () => ({ threadId: props.threadId as Id<"threads"> }));
   const creator = useQuery(props.client, api.choices.creator, () => ({ threadId: props.threadId as Id<"threads"> }));
   const canRun = useQuery(props.client, api.turns.canRun, () => ({ threadId: props.threadId }));
+  const loading = () => stored.loading() || creator.loading() || canRun.loading();
+  // The picker takes over the hold once we know who can run this thread.
+  onCleanup(holdSend((composer) => composer.threadId === props.threadId && loading()));
   onCleanup(
     onTurnDraft(
       props.client,
@@ -118,7 +121,7 @@ function OpenThreadRow(props: {
     return choices ? storedChoices(choices, catalog) : deviceChoices(undefined, catalog);
   };
   return (
-    <Show when={!stored.loading() && !creator.loading() && !canRun.loading()}>
+    <Show when={!loading()}>
       <Show
         when={!canRun.data() && creator.data()}
         fallback={
@@ -151,6 +154,7 @@ function Row(props: {
   let row: HTMLDivElement | undefined;
   const [catalog, setCatalog] = createSignal<readonly AgentEntry[] | undefined>(undefined);
   const [checking, setChecking] = createSignal(true);
+  const [checkFailed, setCheckFailed] = createSignal(false);
   let revision = 0;
   let catalogJson: string | undefined;
   let retired = false;
@@ -163,6 +167,7 @@ function Row(props: {
     revision++;
     rememberCatalog(props.client, props.threadId, undefined);
     setCatalog(undefined);
+    setCheckFailed(false);
     setChecking(false);
     catalogJson = undefined;
   };
@@ -172,6 +177,8 @@ function Row(props: {
     const request = ++revision;
     const apply = (list: Awaited<ReturnType<typeof agentCatalog>>) => {
       if (request !== revision) return;
+      // An unreachable desktop Runner is not a successful empty catalog.
+      setCheckFailed(!list && isDesktopWindow());
       rememberCatalog(props.client, props.threadId, list);
       const json = JSON.stringify(list);
       if (json !== catalogJson) {
@@ -190,7 +197,7 @@ function Row(props: {
         }
       },
       () => {
-        if (request === revision && checking()) resetCatalog();
+        if (request === revision && checking()) apply(undefined);
       },
     );
   };
@@ -209,9 +216,11 @@ function Row(props: {
     );
   };
   const missing = () => {
+    // Until discovery answers, no selection doesn't mean this is plain chat.
+    if (checking()) return "Checking agents…";
+    if (checkFailed()) return "Couldn’t check agents.";
     const current = resolved();
     if (!current) return;
-    if (checking()) return "Checking agents…";
     return notOffered()
       ? "Pick an available agent or change your selection."
       : unavailable(current.agent);
@@ -227,7 +236,18 @@ function Row(props: {
       notice.set(errorText(cause)),
     );
   return (
-    <Show when={resolved()}>
+    <Show when={!checkFailed() && resolved()} fallback={
+      <Show when={missing()}>
+        {(line) => (
+          <div class="flex h-8 items-center justify-end gap-2 pe-3 text-label">
+            <span role="status" class="text-ink-3">{line()}</span>
+            <Show when={checkFailed() && !checking()}>
+              <button type="button" class="focus-ring text-ink" onClick={() => refreshCatalog()}>Retry</button>
+            </Show>
+          </div>
+        )}
+      </Show>
+    }>
       {(current) => (
         // No padding at the start: the picker's edge sits on the box's edge above it, and
         // 4 px from the tray on the left and below alike.

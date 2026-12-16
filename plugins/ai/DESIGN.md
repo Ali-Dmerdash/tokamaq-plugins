@@ -96,7 +96,10 @@ and sign-in controls share the picker's state.
 The other screens are chat screens with ai's parts in them. The client draws them
 when the caller has a Runner. Caller actions discover agents, run turns and handle controls.
 The agent row says “Checking agents…” while the thread’s profile can still change
-which agents are available. Send waits for the scoped catalog. A turn start with no Runner
+which agents are available. Send and Enter keep the draft intact until the thread’s
+settings and agent check are ready, even before a chip appears. If the desktop
+check fails, “Couldn’t check agents.” and Retry replace the picker. Retry only checks
+availability. An empty result allows plain chat. A turn start with no Runner
 in a browser says “Connect a machine to run this.” A missing desktop AI build points to
 Settings → Plugins; an offline or lost Runner says to reopen Tokamaq. Turn controls and
 permission questions also show the reason when the Runner cannot act.

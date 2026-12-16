@@ -20,7 +20,12 @@ export async function startTurn(client: TokamaqClient, sent: Sent): Promise<void
     // Without the creator's folder or a supplied member folder, the Send stays plain chat.
     if (sent.folder === undefined) return;
     const resolved = await threadChoices(client, sent.threadId, sent.first);
-    if (!resolved || unavailable(resolved.agent)) return;
+    if (!resolved) return;
+    const problem = unavailable(resolved.agent);
+    if (problem) {
+      notice.set(`Message saved, but the agent didn't start. ${problem}`);
+      return;
+    }
     // Only what the agent offers: a window action takes JSON, where undefined is not a value.
     const { agent: _agent, ...settings } = toStored(resolved);
     const result = await runWindowTurn(client, {

@@ -218,6 +218,59 @@ afterEach(() => {
   clearSignIn("claude");
 });
 
+test("a cold draft waits for discovery but an empty catalog allows plain chat", async () => {
+  installed = [];
+  let release!: () => void;
+  scopedWait = new Promise((resolve) => (release = resolve));
+  mount(undefined);
+  await waitFor(() => expect(requestedScope).toBe("draft"));
+  expect(screen.getByText("Checking agents…")).toBeTruthy();
+  expect(isHeld(composer(undefined))).toBe(true);
+  expect(isHeld(composer(threadId))).toBe(false);
+  release();
+  await waitFor(() => expect(isHeld(composer(undefined))).toBe(false));
+});
+
+test("a failed desktop check is retryable, not an empty catalog", async () => {
+  const desktop = window as Window & { __TAURI_INTERNALS__?: unknown };
+  desktop.__TAURI_INTERNALS__ = {};
+  try {
+    hasMachine = false;
+    installed = [];
+    mount(undefined);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(isHeld(composer(undefined))).toBe(true);
+    hasMachine = true;
+    installed = [{ id: "solo", name: "Solo", info: ready }];
+    await user.click(retry);
+    await screen.findByRole("button", { name: chip("Solo · opus 5.5") });
+    await waitFor(() => expect(isHeld(composer(undefined))).toBe(false));
+    expect(actions).not.toContain("ai/run:turn");
+  } finally {
+    delete desktop.__TAURI_INTERNALS__;
+  }
+});
+
+test("the stored agent can run when only the thread catalog has returned it", async () => {
+  installed = [];
+  stored = { agent: { id: "solo", name: "Solo" }, model: "opus", access: "ask" };
+  scoped = [{ id: "solo", name: "Solo", info: ready }];
+  const connection = client();
+  mount(threadId, connection);
+  await screen.findByRole("button", { name: chip("Solo · opus 5.5") });
+  await startTurn(connection, { ...sent, first: false, folder: "/fixture" });
+  expect(actions.filter((action) => action === "ai/run:turn")).toHaveLength(1);
+});
+
+test("an open thread holds Send even before its choices and permissions arrive", async () => {
+  installed = [{ id: "solo", name: "Solo", info: ready }];
+  mount(threadId);
+  expect(isHeld(composer(threadId))).toBe(true);
+  expect(isHeld(composer(undefined))).toBe(false);
+  await screen.findByRole("button", { name: chip("Solo · opus 5.5") });
+  await waitFor(() => expect(isHeld(composer(threadId))).toBe(false));
+});
+
 test("with one agent, signed out, the agent picker still opens and asks again", async () => {
   installed = [{ id: "solo", name: "Solo", info: { ...ready, signedIn: false } }];
   mount(undefined);

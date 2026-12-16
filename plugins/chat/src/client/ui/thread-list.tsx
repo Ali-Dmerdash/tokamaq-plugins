@@ -14,6 +14,11 @@ export interface ThreadRowProps {
 
 const slots = rowVariants({ kind: "single", lead: true });
 
+/** Chat and Code expose the same live status lane to agent plugins. */
+export const ThreadStatusSlot = (_props: ThreadRowProps) => (
+  <span data-part="status" class={slots.lead()} />
+);
+
 /**
  * One thread in the list (Paper "Threads · C"): an empty `status` lane before
  * the `title`, the `age` on the right, and an empty `detail` line under the
@@ -30,7 +35,7 @@ export const ThreadRow = (props: ThreadRowProps) => (
       class="flex min-w-0 min-h-8 flex-col justify-center rounded-sm px-row py-1 text-start text-row text-ink-2 group-hover/row:bg-hover group-data-selected/row:bg-selected group-data-selected/row:text-ink"
     >
       <span class={slots.line()}>
-        <span data-part="status" class={slots.lead()} />
+        <ThreadStatusSlot thread={props.thread} now={props.now} />
         <span data-part="title" class={slots.title()}>
           {props.thread.title}
         </span>

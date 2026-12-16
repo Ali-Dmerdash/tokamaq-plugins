@@ -81,7 +81,7 @@ These are the searches used by the starter add-ons:
 | `chat.find("header")`                  | `ui/message.tsx`       | Agent reply header in place of the author line.                                                  |
 | `chat.find("body")`                    | `ui/message.tsx`       | Work lines and cards for replies, steered text when needed, and actions and an editor for the author of a queued message. |
 | `chat.find("footer")`                  | `ui/message.tsx`       | Change card and notices inside the footer.                                                       |
-| `chat.find("status")`                  | `ui/thread-list.tsx`   | Status icon in the lane before the title.                                                        |
+| `chat.find("status")`                  | `ui/thread-list.tsx`   | `ThreadStatusSlot` reserves the same 16 px lane before the title in Chat and Code, empty without a turn. |
 | `chat.find("detail")`                  | `ui/thread-list.tsx`   | Agent, model and optional profile code in the second line; helper rows after it.                 |
 | `chat.find("title", { in: "Header" })` | `ui/thread-header.tsx` | Branch chip after the title.                                                                     |
 | `chat.find("ThreadMenu")`              | `ui/thread-header.tsx` | Review toggle before the menu.                                                                   |

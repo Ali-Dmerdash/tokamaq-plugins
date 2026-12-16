@@ -1,8 +1,8 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { Id } from "@tokamaq/sdk";
-import { Button, Dialog, Icon, Input, ScrollArea, StatusIcon, icons } from "@tokamaq/ui";
-import type { Thread } from "plugin:chat/client";
+import { Button, Dialog, Icon, Input, ScrollArea, icons } from "@tokamaq/ui";
+import { ThreadStatusSlot, type Thread } from "plugin:chat/client";
 import {
   basenameOf,
   groupCodeThreads,
@@ -350,7 +350,7 @@ function CodeThreadRow(props: {
           onClick={() => props.onSelect(props.entry.thread._id as Id<"threads">)}
           class="flex h-6 min-w-0 items-center gap-2 text-left"
         >
-          <StatusIcon status="done" />
+          <ThreadStatusSlot thread={props.entry.thread} now={Date.now()} />
           <span class="min-w-0 flex-1 truncate text-row">{props.entry.thread.title}</span>
           <span class="shrink-0 text-data text-ink-3">{formatAge(props.entry.thread.updatedAt)}</span>
         </button>

@@ -42,21 +42,22 @@ type P18 = Extract<NonNullable<{
   onDelete: () => void;
 }>, object>;
 type P19 = Extract<NonNullable<{ title: string; onDone: (title: string) => void }>, object>;
-type P20 = Extract<NonNullable<Parameters<typeof import("../api")["ThreadRow"]>[0]>, object>;
-type P21 = Extract<NonNullable<{
+type P20 = Extract<NonNullable<Parameters<typeof import("../api")["ThreadStatusSlot"]>[0]>, object>;
+type P21 = Extract<NonNullable<Parameters<typeof import("../api")["ThreadRow"]>[0]>, object>;
+type P22 = Extract<NonNullable<{
   threads: readonly import("../lib/api").Thread[] | undefined;
   current: import("@tokamaq/sdk").Id<"threads"> | undefined;
   onOpen: (id: import("@tokamaq/sdk").Id<"threads">) => void;
   onNew: () => void;
 }>, object>;
-type P22 = Extract<NonNullable<P21 & { readonly $row: { readonly item: () => import("../lib/api").Thread; readonly index: () => number } }>, object>;
-type P23 = Extract<NonNullable<import("../ui/thread-header").HeaderProps>, object>;
-type P24 = Extract<NonNullable<import("../ui/composer").ComposerProps>, object>;
-type P25 = Extract<NonNullable<import("../ui/message").MessageProps>, object>;
-type P26 = Extract<NonNullable<{ readonly entry: import("../lib/quote-comment").QuoteComment; readonly authorName?: string }>, object>;
-type P27 = Extract<NonNullable<import("../ui/markdown").MarkdownProps>, object>;
-type P28 = Extract<NonNullable<import("../ui/inline-comment").InlineCommentBoxProps>, object>;
-type P29 = Extract<NonNullable<import("../ui/thread-list").ThreadRowProps>, object>;
+type P23 = Extract<NonNullable<P22 & { readonly $row: { readonly item: () => import("../lib/api").Thread; readonly index: () => number } }>, object>;
+type P24 = Extract<NonNullable<import("../ui/thread-header").HeaderProps>, object>;
+type P25 = Extract<NonNullable<import("../ui/composer").ComposerProps>, object>;
+type P26 = Extract<NonNullable<import("../ui/message").MessageProps>, object>;
+type P27 = Extract<NonNullable<{ readonly entry: import("../lib/quote-comment").QuoteComment; readonly authorName?: string }>, object>;
+type P28 = Extract<NonNullable<import("../ui/markdown").MarkdownProps>, object>;
+type P29 = Extract<NonNullable<import("../ui/inline-comment").InlineCommentBoxProps>, object>;
+type P30 = Extract<NonNullable<import("../ui/thread-list").ThreadRowProps>, object>;
 export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "Region.Sidebar": {};
   "ThreadList": {};
@@ -72,7 +73,7 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "ScrollArea": P2;
   "Message": P3;
   "StatusIcon": P4;
-  "span": [["ErrorLine" | "div", P4], ["Composer" | "div" | "box", P5], ["InlineCommentBox" | "inline-comment-box" | "div", P11], ["InlineCommentBox" | "inline-comment-box" | "div", P11], ["InlineCommentBox" | "inline-comment-box" | "div", P11], ["InlineCommentBox" | "inline-comment-box" | "div" | "span", P11], ["InlineCommentBox" | "inline-comment-box" | "div" | "span", P11], ["QuoteCommentCard" | "quote-comment-card" | "button", P12], ["QuoteCommentCard" | "quote-comment-card" | "div", P12], ["QuoteCommentCard" | "quote-comment-card" | "div", P12], ["Message" | "article" | "header", P14], ["Message" | "article" | "header", P14], ["Message" | "article", P14], ["Header" | "div", P15], ["ThreadRow" | "thread-row", P20], ["ThreadRow" | "thread-row" | "span", P20]];
+  "span": [["ErrorLine" | "div", P4], ["Composer" | "div" | "box", P5], ["InlineCommentBox" | "inline-comment-box" | "div", P11], ["InlineCommentBox" | "inline-comment-box" | "div", P11], ["InlineCommentBox" | "inline-comment-box" | "div", P11], ["InlineCommentBox" | "inline-comment-box" | "div" | "span", P11], ["InlineCommentBox" | "inline-comment-box" | "div" | "span", P11], ["QuoteCommentCard" | "quote-comment-card" | "button", P12], ["QuoteCommentCard" | "quote-comment-card" | "div", P12], ["QuoteCommentCard" | "quote-comment-card" | "div", P12], ["Message" | "article" | "header", P14], ["Message" | "article" | "header", P14], ["Message" | "article", P14], ["Header" | "div", P15], ["ThreadRow" | "thread-row", P21], ["ThreadRow" | "thread-row" | "span", P21]];
   "Button": [["ErrorLine" | "div", P4], ["SendButton", P6], ["FolderPicker" | "div" | "Dialog.Root" | "Dialog.Content" | "form", P8, {"type":"submit"}], ["InlineCommentBox" | "inline-comment-box" | "div", P11], ["InlineCommentBox" | "inline-comment-box" | "div", P11], ["DeleteDialog" | "Dialog.Root" | "Dialog.Content" | "div", P18]];
   "top": P5;
   "box": P5;
@@ -80,7 +81,7 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "tools": P5;
   "SendButton": P5;
   "icon": P7;
-  "Icon": [["Empty" | "div" | "icon", P7], ["Choice" | "div" | "Row", P10], ["Choice" | "div" | "Row", P10], ["QuoteCommentCard" | "quote-comment-card" | "button", P12], ["Header" | "div", P15], ["ThreadMenu" | "Menu.Root" | "Menu.Content" | "Menu.Item", P17], ["ThreadMenu" | "Menu.Root" | "Menu.Content" | "Menu.Item", P17], ["ThreadList" | "nav" | "Row", P21]];
+  "Icon": [["Empty" | "div" | "icon", P7], ["Choice" | "div" | "Row", P10], ["Choice" | "div" | "Row", P10], ["QuoteCommentCard" | "quote-comment-card" | "button", P12], ["Header" | "div", P15], ["ThreadMenu" | "Menu.Root" | "Menu.Content" | "Menu.Item", P17], ["ThreadMenu" | "Menu.Root" | "Menu.Content" | "Menu.Item", P17], ["ThreadList" | "nav" | "Row", P22]];
   "heading": P7;
   "folderOptions": P7;
   "FolderPicker": P7;
@@ -93,7 +94,7 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "Dialog.Description": [["FolderPicker" | "div" | "Dialog.Root" | "Dialog.Content", P8], ["DeleteDialog" | "Dialog.Root" | "Dialog.Content", P18]];
   "form": P8;
   "Dialog.Close": [["FolderPicker" | "div" | "Dialog.Root" | "Dialog.Content" | "form", P8], ["DeleteDialog" | "Dialog.Root" | "Dialog.Content" | "div", P18]];
-  "Row": [["Choice" | "div", P10], ["ThreadList" | "nav", P21]];
+  "Row": [["Choice" | "div", P10], ["ThreadList" | "nav", P22]];
   "inline-comment-box": P11;
   "inline-comment-quote": P11;
   "Avatar": [["InlineCommentBox" | "inline-comment-box" | "div", P11], ["QuoteCommentCard" | "quote-comment-card" | "div", P12], ["Message" | "article" | "header", P14]];
@@ -110,7 +111,7 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "Markdown": P14;
   "InlineCommentBox": P14;
   "footer": P14;
-  "title": [["Header" | "div", P15, undefined, "div"], ["ThreadRow" | "thread-row" | "span", P20, undefined, "span"]];
+  "title": [["Header" | "div", P15, undefined, "div"], ["ThreadRow" | "thread-row" | "span", P21, undefined, "span"]];
   "h1": P15;
   "TitleInput": P15;
   "parent": P15;
@@ -123,15 +124,16 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "Menu.Content": P17;
   "Menu.Item": [["ThreadMenu" | "Menu.Root" | "Menu.Content", P17], ["ThreadMenu" | "Menu.Root" | "Menu.Content", P17]];
   "Menu.Separator": P17;
-  "thread-row": P20;
   "status": P20;
-  "age": P20;
-  "detail": P20;
-  "nav": [["ThreadList", P21, {"aria":{"label":"Chat threads"}}]];
-  "Kbd": P21;
-  "RowList.Root": [["ThreadList" | "nav", P21, {"aria":{"label":"Threads"}}]];
-  "RowList.Group": P21;
-  "ThreadRow": P22;
+  "thread-row": P21;
+  "ThreadStatusSlot": P21;
+  "age": P21;
+  "detail": P21;
+  "nav": [["ThreadList", P22, {"aria":{"label":"Chat threads"}}]];
+  "Kbd": P22;
+  "RowList.Root": [["ThreadList" | "nav", P22, {"aria":{"label":"Threads"}}]];
+  "RowList.Group": P22;
+  "ThreadRow": P23;
 }, {
   "Chat": [[never, {}]];
   "NewThread": [[never, P1]];
@@ -151,6 +153,7 @@ export declare const find: import("@tokamaq/sdk/client").ScreenFind<{
   "ThreadMenu": [[never, P17]];
   "DeleteDialog": [[never, P18]];
   "TitleInput": [[never, P19]];
-  "ThreadRow": [[never, P20]];
-  "ThreadList": [[never, P21]];
-}, { "ThreadList":P21; "Header":P23; "NewThread":P1; "OpenThread":P2; "Empty":P8; "ErrorLine":P4; "Composer":P24; "Message":P25; "top":"div"; "box":"div"; "tools":"span"; "SendButton":P6; "icon":"span"; "heading":"h2"; "folderOptions":"div"; "FolderPicker":P8; "Choice":P10; "inline-comment-box":"div"; "inline-comment-quote":"div"; "quote-comment-card":"div"; "quote-comment-snippet":"div"; "markdown":"div"; "body":"div"; "QuoteCommentCard":P26; "Markdown":P27; "InlineCommentBox":P28; "footer":"div"; "TitleInput":P19; "parent":"p"; "FolderChip":P16; "ThreadMenu":P17; "DeleteDialog":P18; "thread-row":C<typeof import("@ui-sdk/solid/listbox").ListboxItem>; "status":"span"; "age":"span"; "detail":"span"; "ThreadRow":P29 } & A<typeof import("@tokamaq/sdk/client"), "Region.Sidebar"|"Region.Header"> & A<typeof import("@tokamaq/ui"), "ScrollArea"|"StatusIcon"|"Button"|"Icon"|"Dialog.Root"|"Dialog.Backdrop"|"Dialog.Content"|"Dialog.Title"|"Dialog.Description"|"Dialog.Close"|"Row"|"Avatar"|"Chip"|"Menu.Root"|"Menu.Trigger"|"Menu.Content"|"Menu.Item"|"Menu.Separator"|"Kbd"|"RowList.Root"|"RowList.Group">>;
+  "ThreadStatusSlot": [[never, P20]];
+  "ThreadRow": [[never, P21]];
+  "ThreadList": [[never, P22]];
+}, { "ThreadList":P22; "Header":P24; "NewThread":P1; "OpenThread":P2; "Empty":P8; "ErrorLine":P4; "Composer":P25; "Message":P26; "top":"div"; "box":"div"; "tools":"span"; "SendButton":P6; "icon":"span"; "heading":"h2"; "folderOptions":"div"; "FolderPicker":P8; "Choice":P10; "inline-comment-box":"div"; "inline-comment-quote":"div"; "quote-comment-card":"div"; "quote-comment-snippet":"div"; "markdown":"div"; "body":"div"; "QuoteCommentCard":P27; "Markdown":P28; "InlineCommentBox":P29; "footer":"div"; "TitleInput":P19; "parent":"p"; "FolderChip":P16; "ThreadMenu":P17; "DeleteDialog":P18; "status":"span"; "thread-row":C<typeof import("@ui-sdk/solid/listbox").ListboxItem>; "ThreadStatusSlot":P30; "age":"span"; "detail":"span"; "ThreadRow":P30 } & A<typeof import("@tokamaq/sdk/client"), "Region.Sidebar"|"Region.Header"> & A<typeof import("@tokamaq/ui"), "ScrollArea"|"StatusIcon"|"Button"|"Icon"|"Dialog.Root"|"Dialog.Backdrop"|"Dialog.Content"|"Dialog.Title"|"Dialog.Description"|"Dialog.Close"|"Row"|"Avatar"|"Chip"|"Menu.Root"|"Menu.Trigger"|"Menu.Content"|"Menu.Item"|"Menu.Separator"|"Kbd"|"RowList.Root"|"RowList.Group">>;

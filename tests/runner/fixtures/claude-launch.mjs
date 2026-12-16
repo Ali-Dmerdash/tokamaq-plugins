@@ -38,7 +38,12 @@ async function postcard() {
 const args = process.argv.slice(2);
 const send = (frame) => console.log(JSON.stringify(frame));
 if (args[0] === "--version") console.log("2.1.400");
-else if (args[0] === "auth" && args[1] === "status") send({ loggedIn: true });
+else if (args[0] === "auth" && args[1] === "status") {
+  const gate = Bun.file(join(import.meta.dirname, "hold-login"));
+  const deadline = Date.now() + 10000;
+  while (await gate.exists() && Date.now() < deadline) await Bun.sleep(20);
+  send({ loggedIn: true });
+}
 else {
   for await (const line of createInterface({ input: process.stdin })) {
     const request = JSON.parse(line);

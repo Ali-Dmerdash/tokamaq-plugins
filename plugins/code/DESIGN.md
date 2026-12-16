@@ -70,6 +70,10 @@ All actions are in `plugins/code/src/client/api.tsx`.
 Code depends on chat and optionally on ai; it reads ai's `turns:list` to find
 and number a reply's turn ("Turn 2").
 
+The project sidebar uses Chat's `ThreadStatusSlot`. A saved message alone has
+no icon. AI supplies the same live running, waiting, done or failed icon as in
+Chat. See the two rows in “Code · review panel”.
+
 ## If you change X, check Y
 
 - The change card (a `Row as="button" variant="card"` in a `density-dense`

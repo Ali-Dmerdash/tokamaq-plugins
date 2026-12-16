@@ -82,7 +82,7 @@ export function deviceChoices(
  */
 export function storedChoices(choices: Choices, catalog?: readonly AgentEntry[]): Resolved | undefined {
   const list = agents();
-  if (list.length === 0) return undefined;
+  if (!list.length && !catalog?.length) return undefined;
   const agent = (catalog ?? []).find((entry) => entry.id === choices.agent.id) ??
     list.find((entry) => entry.id === choices.agent.id) ?? { ...choices.agent, info: GONE };
   return resolveWith(agent, choices, choices.access);
