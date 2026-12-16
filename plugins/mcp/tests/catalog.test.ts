@@ -52,6 +52,7 @@ test("settings can enable writes but never reintroduce exclusions", () => {
     fn("chat/threads:get"),
     fn("chat/threads:rename", "mutation"),
     fn("chat/folders:check", "action"),
+    fn("chat/images:save", "action"),
     fn("chat/folders:resolve", "action"),
     fn("chat/threads:setFolder", "mutation"),
     fn("chat/threads:start", "mutation"),

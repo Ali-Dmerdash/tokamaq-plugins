@@ -367,3 +367,47 @@ test("choosing a folder without a Runner requires a connected machine", async ()
     root.remove();
   }
 });
+
+test.each(["paste", "drop"])("%s adds a local image to the draft without sending it", async (type) => {
+  const root = document.createElement("div");
+  const draft = vi.fn();
+  const send = vi.fn();
+  const action = vi.fn(async () => "/tmp/tokamaq-fixture.png");
+  const client = new TokamaqClient({} as ClientTransport, {
+    action: async () => { throw new Error("unexpected legacy dispatch"); },
+    runner: {
+      device: async () => "local", action,
+      query: async () => null, mutation: async () => null, subscribe: () => () => {},
+    },
+  });
+  const loader = await probeLoader();
+  vi.stubGlobal("Image", class { naturalWidth = 1; naturalHeight = 1; async decode() {} });
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fixture");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage() {}, fillRect() {},
+  } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,abcd");
+  const dispose = render(() => (
+    <ClientContext value={client}>
+      <ExtensionProvider host={loader}>
+        <Composer draft="Please inspect" sending={false} threadId={threadId} folder={undefined}
+          onDraft={draft} onSend={send} />
+      </ExtensionProvider>
+    </ClientContext>
+  ), root);
+  try {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, type === "paste" ? "clipboardData" : "dataTransfer", {
+      value: { files: [new File(["fixture"], "img.png", { type: "image/png" })] },
+    });
+    root.querySelector("textarea")!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await waitFor(() => expect(draft).toHaveBeenCalledWith("Please inspect\nLocal image: /tmp/tokamaq-fixture.png\n"));
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

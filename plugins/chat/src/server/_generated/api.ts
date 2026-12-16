@@ -10,6 +10,9 @@ type References = {
     readonly "resolve": ReferenceFromDefinition<typeof import("../folders/folders")["resolve"]>;
     readonly "startLocal": ReferenceFromDefinition<typeof import("../folders/folders")["startLocal"]>;
   };
+  readonly "images": {
+    readonly "save": ReferenceFromDefinition<typeof import("../images")["save"]>;
+  };
   readonly "messages": {
     readonly "list": ReferenceFromDefinition<typeof import("../messages/messages")["list"]>;
     readonly "post": ReferenceFromDefinition<typeof import("../messages/messages")["post"]>;
@@ -38,6 +41,7 @@ export const api: References = createApi("chat", [
   "folders:deviceFolder",
   "folders:resolve",
   "folders:startLocal",
+  "images:save",
   "messages:list",
   "messages:post",
   "threads:acknowledgeCleanup",
@@ -52,4 +56,4 @@ export const api: References = createApi("chat", [
   "threads:rename",
   "threads:start",
   "folder-data:list",
-], {"folders:attach":"action","folders:callerFolder":"query","folders:check":"action","folders:deviceFolder":"query","folders:resolve":"action","folders:startLocal":"action","messages:list":"query","messages:post":"mutation","threads:acknowledgeCleanup":"mutation","threads:cleanupPending":"action","threads:creator":"query","threads:get":"query","threads:linkDevice":"mutation","threads:list":"query","threads:pendingCleanup":"query","threads:remove":"mutation","threads:removeLocal":"action","threads:rename":"mutation","threads:start":"mutation","folder-data:list":"query"}, {}, {"folders:attach":"runner","folders:callerFolder":"server","folders:check":"runner","folders:deviceFolder":"server","folders:resolve":"runner","folders:startLocal":"runner","messages:list":"server","messages:post":"server","threads:acknowledgeCleanup":"server","threads:cleanupPending":"runner","threads:creator":"server","threads:get":"server","threads:linkDevice":"server","threads:list":"server","threads:pendingCleanup":"server","threads:remove":"server","threads:removeLocal":"runner","threads:rename":"server","threads:start":"server","folder-data:list":"runner"});
+], {"folders:attach":"action","folders:callerFolder":"query","folders:check":"action","folders:deviceFolder":"query","folders:resolve":"action","folders:startLocal":"action","images:save":"action","messages:list":"query","messages:post":"mutation","threads:acknowledgeCleanup":"mutation","threads:cleanupPending":"action","threads:creator":"query","threads:get":"query","threads:linkDevice":"mutation","threads:list":"query","threads:pendingCleanup":"query","threads:remove":"mutation","threads:removeLocal":"action","threads:rename":"mutation","threads:start":"mutation","folder-data:list":"query"}, {}, {"folders:attach":"runner","folders:callerFolder":"server","folders:check":"runner","folders:deviceFolder":"server","folders:resolve":"runner","folders:startLocal":"runner","images:save":"runner","messages:list":"server","messages:post":"server","threads:acknowledgeCleanup":"server","threads:cleanupPending":"runner","threads:creator":"server","threads:get":"server","threads:linkDevice":"server","threads:list":"server","threads:pendingCleanup":"server","threads:remove":"server","threads:removeLocal":"runner","threads:rename":"server","threads:start":"server","folder-data:list":"runner"});

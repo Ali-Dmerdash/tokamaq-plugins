@@ -111,6 +111,11 @@ Chat fills the shell's `Region.Sidebar` (thread list) and `Region.Header`
 | Shell `header` region  | The open thread's header; the page title "New thread" or the thread title | `pages/chat.tsx`            | `Chat · open thread`, `Chat · thread menu`; the title on `Chat · new thread` |
 | Shell rail             | Its view mark                                                             | `lib/icons.ts` (`chatIcon`) | every `Chat ·` and `Shell ·` artboard                                        |
 
+In local chats, pasting or dropping a PNG, JPEG or WebP adds an editable
+temporary file path to the draft. Send waits for the image to save. The
+agent can open the file on this Mac. Only the path enters the transcript.
+Large images are resized to fit the Runner message limit.
+
 ## If you change X, check Y
 
 - The composer's edges: the tray (`#1A1A1A`) and the box inside it (a card, `#222222`)
