@@ -3,7 +3,7 @@
 The plugins for [Tokamaq](https://github.com/pixelscortex/tokamaq). The app
 ships with no plugins: it loads whatever builds are in its **plugins folder**.
 The desktop defaults are `chat`, `ai`, `code`, `claude`, `codex`, `antigravity`
-and `mcp`. Password, Agent Proxy, AI Profiles and Code Sync are opt-in.
+and `mcp`. Password, Agent Proxy, AI Profiles Code Sync, and [Sandbox](workers/sandbox/README.md) are opt-in.
 
 For the API v2 launch set, follow the [stopped-copy upgrade and recovery guide](scripts/migration/README.md)
 before replacing existing builds. Code Sync is outside that migration.

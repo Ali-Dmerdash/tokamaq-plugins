@@ -116,7 +116,7 @@ export const admit = internalQuery({
     const master = await ctx.db.query("rules")
       .withIndex("by_rule", (q) => q.eq("member", row.member).eq("scope", "plugin").eq("name", "*")).first();
     if (master?.enabled === false) return null;
-    return { id: row.id, tools: row.tools, threadId: row.threadId, turnId: row.turnId };
+    return { member:row.member, id: row.id, tools: row.tools, threadId: row.threadId, turnId: row.turnId };
   },
 });
 

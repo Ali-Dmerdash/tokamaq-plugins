@@ -12,6 +12,7 @@ const suites: Record<string, Suite> = {
   "agent-proxy-server": { kind: "server", script: "node_modules/vitest/vitest.mjs", mode: "vitest", files: proxyFiles },
   "ai-profiles-server": { kind: "server", script: "node_modules/vitest/vitest.mjs", mode: "vitest", files: ["plugins/ai-profiles/tests/profiles-server.test.ts"] },
   "chat-threads": { kind: "server", script: "tests/server/chat-threads-driver.mjs", mode: "run" },
+  sandbox: { kind:"server",script:"tests/server/sandbox-driver.mjs",mode:"run" },
   "mcp-turns": { kind: "server", script: "tests/server/mcp-turns-driver.mjs", mode: "run" },
   "ai-turns": { kind: "server", script: "tests/server/ai-turns-driver.mjs", mode: "run" },
   "ai-launch": { kind: "server", script: "tests/runner/ai-launch.mjs", mode: "runner" },
@@ -106,9 +107,9 @@ async function run(name: string, suite: Suite, extra: string[]) {
     }
     const args = [suite.script];
     if (suite.mode || suite.kind === "browser") {
-      const server = binary("server");
+      const server = binary(name === "sandbox" ? "cloudServer" : "server");
       const runner = binary("runner");
-      const host = binary("host");
+      const host = binary(name === "sandbox" ? "cloudHost" : "host");
       Object.assign(env, {
         TOKAMAQ_TEST_SERVER_BIN: server,
         TOKAMAQ_TEST_RUNNER_BIN: runner,

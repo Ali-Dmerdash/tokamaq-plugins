@@ -5,6 +5,11 @@ type References = {
   readonly "activity": {
     readonly "recent": ReferenceFromDefinition<typeof import("../activity")["recent"]>;
   };
+  readonly "hosted-login": {
+    readonly "begin": ReferenceFromDefinition<typeof import("../hosted-login")["begin"]>;
+    readonly "disconnect": ReferenceFromDefinition<typeof import("../hosted-login")["disconnect"]>;
+    readonly "finish": ReferenceFromDefinition<typeof import("../hosted-login")["finish"]>;
+  };
   readonly "oauth-pending": {
     readonly "status": ReferenceFromDefinition<typeof import("../oauth-pending")["status"]>;
   };
@@ -40,6 +45,9 @@ type References = {
 };
 export const api: References = createApi("mcp", [
   "activity:recent",
+  "hosted-login:begin",
+  "hosted-login:disconnect",
+  "hosted-login:finish",
   "oauth-pending:status",
   "oauth:disconnect",
   "oauth:finish",
@@ -62,4 +70,4 @@ export const api: References = createApi("mcp", [
   "settings:tools",
   "sources:list",
   "sources:set",
-], {"activity:recent":"query","oauth-pending:status":"query","oauth:disconnect":"action","oauth:finish":"action","oauth:start":"action","servers:list":"action","servers:remove":"action","servers:set":"action","servers:setServer":"action","servers:setTool":"action","servers:tools":"action","settings:clearThreadOverrides":"mutation","settings:enableQueries":"mutation","settings:setEnabled":"mutation","settings:setPlugin":"mutation","settings:setThreadOverride":"mutation","settings:setTool":"mutation","settings:state":"query","settings:threadActive":"query","settings:threadOverrides":"query","settings:tools":"query","sources:list":"action","sources:set":"action"}, {}, {"activity:recent":"server","oauth-pending:status":"server","oauth:disconnect":"runner","oauth:finish":"runner","oauth:start":"runner","servers:list":"runner","servers:remove":"runner","servers:set":"runner","servers:setServer":"runner","servers:setTool":"runner","servers:tools":"runner","settings:clearThreadOverrides":"server","settings:enableQueries":"server","settings:setEnabled":"server","settings:setPlugin":"server","settings:setThreadOverride":"server","settings:setTool":"server","settings:state":"server","settings:threadActive":"server","settings:threadOverrides":"server","settings:tools":"server","sources:list":"runner","sources:set":"runner"});
+], {"activity:recent":"query","hosted-login:begin":"action","hosted-login:disconnect":"mutation","hosted-login:finish":"action","oauth-pending:status":"query","oauth:disconnect":"action","oauth:finish":"action","oauth:start":"action","servers:list":"action","servers:remove":"action","servers:set":"action","servers:setServer":"action","servers:setTool":"action","servers:tools":"action","settings:clearThreadOverrides":"mutation","settings:enableQueries":"mutation","settings:setEnabled":"mutation","settings:setPlugin":"mutation","settings:setThreadOverride":"mutation","settings:setTool":"mutation","settings:state":"query","settings:threadActive":"query","settings:threadOverrides":"query","settings:tools":"query","sources:list":"action","sources:set":"action"}, {}, {"activity:recent":"server","hosted-login:begin":"server","hosted-login:disconnect":"server","hosted-login:finish":"server","oauth-pending:status":"server","oauth:disconnect":"runner","oauth:finish":"runner","oauth:start":"runner","servers:list":"runner","servers:remove":"runner","servers:set":"runner","servers:setServer":"runner","servers:setTool":"runner","servers:tools":"runner","settings:clearThreadOverrides":"server","settings:enableQueries":"server","settings:setEnabled":"server","settings:setPlugin":"server","settings:setThreadOverride":"server","settings:setTool":"server","settings:state":"server","settings:threadActive":"server","settings:threadOverrides":"server","settings:tools":"server","sources:list":"runner","sources:set":"runner"});

@@ -7,6 +7,15 @@ export const tool = v.object({
 });
 
 export default schema({
+  hostedLogins: table({
+    member: v.string(),
+    name: v.string(),
+    sealed: v.string(),
+    version: v.string(),
+    busyUntil: v.number(),
+  })
+    .unique("by_member_name", (f) => [f.member, f.name])
+    .server(),
   oauthReturns: table({
     hash: v.string(),
     member: v.string(),

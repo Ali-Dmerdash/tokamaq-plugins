@@ -5,6 +5,15 @@ type References = {
   readonly "activity": {
     readonly "record": ReferenceFromDefinition<typeof import("../activity")["record"]>;
   };
+  readonly "cloud": {
+    readonly "record": ReferenceFromDefinition<typeof import("../cloud")["record"]>;
+  };
+  readonly "hosted-login": {
+    readonly "access": ReferenceFromDefinition<typeof import("../hosted-login")["access"]>;
+    readonly "lock": ReferenceFromDefinition<typeof import("../hosted-login")["lock"]>;
+    readonly "read": ReferenceFromDefinition<typeof import("../hosted-login")["read"]>;
+    readonly "save": ReferenceFromDefinition<typeof import("../hosted-login")["save"]>;
+  };
   readonly "hub": {
     readonly "callTool": ReferenceFromDefinition<typeof import("../hub")["callTool"]>;
     readonly "listTools": ReferenceFromDefinition<typeof import("../hub")["listTools"]>;
@@ -42,6 +51,11 @@ type References = {
 };
 export const internal: References = createApi("mcp", [
   "activity:record",
+  "cloud:record",
+  "hosted-login:access",
+  "hosted-login:lock",
+  "hosted-login:read",
+  "hosted-login:save",
   "hub:callTool",
   "hub:listTools",
   "invoke:read",
@@ -66,4 +80,4 @@ export const internal: References = createApi("mcp", [
   "settings:ownRules",
   "settings:ownThreadOverrides",
   "settings:setSource",
-], {"activity:record":"mutation","hub:callTool":"action","hub:listTools":"action","invoke:read":"query","invoke:write":"mutation","oauth-pending:arm":"mutation","oauth-pending:receive":"mutation","oauth-pending:take":"mutation","sessions:admit":"query","sessions:attachGrant":"mutation","sessions:closedForCaller":"query","sessions:drop":"mutation","sessions:endpoint":"action","sessions:hubAuthorized":"query","sessions:issue":"action","sessions:markClosed":"mutation","sessions:release":"action","sessions:reserve":"mutation","sessions:reserved":"query","sessions:sweep":"mutation","sessions:taskSessionEnabled":"query","settings:isEnabled":"query","settings:ownRules":"query","settings:ownThreadOverrides":"query","settings:setSource":"mutation"}, {}, {"activity:record":"server","hub:callTool":"runner","hub:listTools":"runner","invoke:read":"server","invoke:write":"server","oauth-pending:arm":"server","oauth-pending:receive":"server","oauth-pending:take":"server","sessions:admit":"server","sessions:attachGrant":"server","sessions:closedForCaller":"server","sessions:drop":"server","sessions:endpoint":"server","sessions:hubAuthorized":"server","sessions:issue":"server","sessions:markClosed":"server","sessions:release":"server","sessions:reserve":"server","sessions:reserved":"server","sessions:sweep":"server","sessions:taskSessionEnabled":"server","settings:isEnabled":"server","settings:ownRules":"server","settings:ownThreadOverrides":"server","settings:setSource":"server"});
+], {"activity:record":"mutation","cloud:record":"mutation","hosted-login:access":"action","hosted-login:lock":"mutation","hosted-login:read":"query","hosted-login:save":"mutation","hub:callTool":"action","hub:listTools":"action","invoke:read":"query","invoke:write":"mutation","oauth-pending:arm":"mutation","oauth-pending:receive":"mutation","oauth-pending:take":"mutation","sessions:admit":"query","sessions:attachGrant":"mutation","sessions:closedForCaller":"query","sessions:drop":"mutation","sessions:endpoint":"action","sessions:hubAuthorized":"query","sessions:issue":"action","sessions:markClosed":"mutation","sessions:release":"action","sessions:reserve":"mutation","sessions:reserved":"query","sessions:sweep":"mutation","sessions:taskSessionEnabled":"query","settings:isEnabled":"query","settings:ownRules":"query","settings:ownThreadOverrides":"query","settings:setSource":"mutation"}, {}, {"activity:record":"server","cloud:record":"server","hosted-login:access":"server","hosted-login:lock":"server","hosted-login:read":"server","hosted-login:save":"server","hub:callTool":"runner","hub:listTools":"runner","invoke:read":"server","invoke:write":"server","oauth-pending:arm":"server","oauth-pending:receive":"server","oauth-pending:take":"server","sessions:admit":"server","sessions:attachGrant":"server","sessions:closedForCaller":"server","sessions:drop":"server","sessions:endpoint":"server","sessions:hubAuthorized":"server","sessions:issue":"server","sessions:markClosed":"server","sessions:release":"server","sessions:reserve":"server","sessions:reserved":"server","sessions:sweep":"server","sessions:taskSessionEnabled":"server","settings:isEnabled":"server","settings:ownRules":"server","settings:ownThreadOverrides":"server","settings:setSource":"server"});
