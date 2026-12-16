@@ -6,6 +6,7 @@ import { testModules, testTemp } from "../support/paths.mjs";
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createApi } from "../../node_modules/@tokamaq/sdk/src/index.ts";
 import { build, connect as connectWindow, copySource, startServer, installBasicAuth, signInMember, watchQuery, workspace } from "../support/harness.mjs";
 import { startRunner } from "../support/local.mjs";
@@ -68,7 +69,7 @@ try {
   const chatSource = join(sources, "chat");
   build(chatSource);
   const probeSource = join(sources, "reply-probe");
-  await copySource(new URL("./fixtures/chat-reply-probe/", import.meta.url).pathname, probeSource, modules);
+  await copySource(fileURLToPath(new URL("./fixtures/chat-reply-probe/", import.meta.url)), probeSource, modules);
   build(probeSource);
   // Serve copies so a concurrent rebuild of the checkout cannot change the plugins under test.
   const plugins = join(scratch, "plugins");
