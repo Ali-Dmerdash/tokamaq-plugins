@@ -63,7 +63,11 @@ the Solid export; it does not apply design edits to Git or run Solid in Paper.
 For each plugin it builds `plugins/<id>`, then places the build at
 `<plugins folder>/<id>`, replacing what was there. Owners are built and
 reloaded before the plugins that depend on them. If any build fails, nothing
-is copied and the installed builds keep working.
+is copied and the installed builds keep working. Changing a plugin's permissions
+requires a new version. The installer checks the installed manifest before
+replacing any folder and restores the batch on disk if a live reload fails.
+The desktop MCP build uses a separate `+desktop` version with only local tool
+permissions. Server builds retain their hosted MCP permissions.
 
 If Tokamaq is running, the script asks it to reload each plugin, so the change
 shows without a restart. Otherwise the plugins load at the next start. The
