@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { cp, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 import { desktopDefaults } from "./launch.ts";
 import {
@@ -59,6 +59,10 @@ function dataFolder(): string {
   if (process.platform === "linux") {
     const base = process.env.XDG_DATA_HOME || join(homedir(), ".local/share");
     return join(base, name.toLowerCase());
+  }
+  if (process.platform === "win32") {
+    const base = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    return join(base, "pixelscortex", name, "data");
   }
   fail(`no default data folder on ${process.platform}; set TOKAMAQ_SERVER_DIR and TOKAMAQ_PLUGIN_DIR`);
 }
@@ -188,7 +192,7 @@ type Catalog = { pluginsFolder?: string; plugins: { plugin: Descriptor; folder?:
 function canonicalFolder(path: string): string {
   const folder = realpathSync(path);
   if (process.platform !== "win32") return folder;
-  return folder.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\(?=[a-z]:\\)/i, "");
+  return folder.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\(?=[a-z]:\\)/i, "").toLowerCase();
 }
 
 async function request(app: App, path: string, method = "GET", timeout = 10_000): Promise<Response> {
@@ -290,9 +294,9 @@ console.log(`Plugins folder:   ${pluginsFolder}${dev ? " (dev build)" : ""}`);
 // The plugins folder must not be (or sit inside) this repository: the
 // install would then delete and replace the sources it builds from.
 await mkdir(pluginsFolder, { recursive: true });
-const realFolder = realpathSync(pluginsFolder);
-const realRepo = realpathSync(repo);
-if (realFolder === realRepo || realFolder.startsWith(`${realRepo}/`) || realRepo.startsWith(`${realFolder}/`)) {
+const realFolder = canonicalFolder(pluginsFolder);
+const realRepo = canonicalFolder(repo);
+if (realFolder === realRepo || realFolder.startsWith(realRepo + sep) || realRepo.startsWith(realFolder + sep)) {
   fail(`the plugins folder ${pluginsFolder} overlaps this repository; point TOKAMAQ_PLUGIN_DIR elsewhere`);
 }
 

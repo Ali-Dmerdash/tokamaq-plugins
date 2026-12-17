@@ -88,7 +88,7 @@ const info = runner.action({
         ? (deadline) => managedClaude(ctx, revision, downloading ? undefined : deadline)
         : undefined,
     );
-    return process.env.TOKAMAQ_APP_DATA_DIR && process.platform !== "win32"
+    return process.env.TOKAMAQ_APP_DATA_DIR
       ? { ...answer, client: choice }
       : answer;
   },
