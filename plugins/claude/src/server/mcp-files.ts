@@ -1,9 +1,7 @@
 /// <reference types="node" />
-import { execFile } from "node:child_process";
+import type { LocalProcess } from "@tokamaq/sdk";
 import { lstat, mkdir, mkdtemp, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
-import { userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { promisify } from "node:util";
 type Session = { readonly url: string; readonly token: string; readonly grant: string };
 const tokamaqHeaders = (session: Session) => ({
   Authorization: "Bearer " + session.token,
@@ -13,10 +11,7 @@ const tokamaqHeaders = (session: Session) => ({
 const folderPattern = /^turn-(\d+)-[A-Za-z0-9]+$/;
 const configName = "claude.json";
 const windows = process.platform === "win32";
-const run = promisify(execFile);
-// icacls prints the first ACE on the same line as the folder path, so the principal may carry that prefix;
-// the account check matches by suffix. Inherited ACEs carry an "(I)" flag and count as extra entries.
-const aclEntry = /^\s*(.+?):((?:\([A-Za-z]+\))+)\s*$/;
+const aclEntry = /^\s*(.+?):((?:\([^)]+\))+)\s*$/;
 
 async function clear(folder: string) {
   for (const entry of await readdir(folder, { withFileTypes: true })) {
@@ -34,44 +29,69 @@ function active(pid: number) {
   }
 }
 
-// Windows ignores POSIX modes, so the folder is limited to the current account with icacls.
-// Inheritance is removed so no parent ACE can add readers.
-async function restrictWindows(dir: string) {
-  await run("icacls", [dir, "/inheritance:r", "/grant:r", `${userInfo().username}:(OI)(CI)F`]);
+async function windowsCommand(proc: LocalProcess, args: Parameters<LocalProcess>[0]) {
+  const child = proc(args);
+  child.closeInput();
+  let output = "";
+  const read = (async () => {
+    for await (const line of child.stdout) output += line + "\n";
+  })();
+  const [code] = await Promise.all([child.exited, read]);
+  if (code !== 0) throw new Error("MCP turn storage is not private.");
+  return output;
 }
 
-// Fails closed: anything other than exactly one full-control ACE for the current account is rejected.
-export async function assertPrivate(dir: string) {
-  const user = userInfo().username.toLowerCase();
-  const { stdout } = await run("icacls", [dir]);
-  const entries = stdout.split(/\r?\n/).flatMap((line) => {
-    const match = aclEntry.exec(line);
+async function windowsAccount(proc: LocalProcess) {
+  const output = await windowsCommand(proc, ["whoami.exe", "/user", "/fo", "csv", "/nh"]);
+  const match = /^"([^"]+)","(S-\d+(?:-\d+)+)"$/i.exec(output.trim());
+  if (!match) throw new Error("Could not identify the Windows account for MCP turn storage.");
+  return { name: match[1]!.toLowerCase(), sid: match[2]! };
+}
+
+type WindowsAccount = Awaited<ReturnType<typeof windowsAccount>>;
+
+async function restrictWindows(proc: LocalProcess, dir: string, account: WindowsAccount) {
+  await windowsCommand(proc, ["icacls.exe", dir, "/inheritance:r", "/grant:r", `*${account.sid}:(OI)(CI)F`]);
+}
+
+export async function assertPrivate(proc: LocalProcess, dir: string, account?: WindowsAccount) {
+  const user = account ?? await windowsAccount(proc);
+  const stdout = await windowsCommand(proc, ["icacls.exe", dir]);
+  // icacls prints the first ACE on the same line as the folder path.
+  const listing = stdout.toLowerCase().startsWith(dir.toLowerCase() + " ") ? stdout.slice(dir.length) : stdout;
+  const entries = listing.split(/\r?\n/).flatMap((line) => {
+    const match = aclEntry.exec(line.trimStart());
     return match ? [{ principal: match[1]!.toLowerCase(), rights: match[2]! }] : [];
   });
   const [only] = entries;
-  const owner = only && (only.principal === user || only.principal.endsWith("\\" + user));
-  if (entries.length !== 1 || !owner || !only!.rights.includes("(F)"))
+  if (entries.length !== 1 || !only || only.principal !== user.name || only.rights !== "(OI)(CI)(F)")
     throw new Error("MCP turn storage is not private.");
 }
 
-async function privateParent(root: string | undefined) {
+async function privateParent(proc: LocalProcess, root: string | undefined, account: WindowsAccount | undefined) {
   if (!root || !isAbsolute(root)) throw new Error("No private storage for MCP turn configuration.");
   const parent = join(root, "mcp-turns");
   const created = await mkdir(parent, { recursive: true, mode: 0o700 });
   const stat = await lstat(parent);
   if (!stat.isDirectory()) throw new Error("MCP turn storage is not private.");
-  if (windows) {
-    if (created !== undefined) await restrictWindows(parent);
-    await assertPrivate(parent);
+  if (account) {
+    try {
+      if (created !== undefined) await restrictWindows(proc, parent, account);
+      await assertPrivate(proc, parent, account);
+    } catch (error) {
+      if (created !== undefined) await rmdir(parent).catch(() => {});
+      throw error;
+    }
   } else if (stat.mode & 0o077) {
     throw new Error("MCP turn storage is not private.");
   }
   return parent;
 }
 
-export async function sweep(root = process.env.TOKAMAQ_APP_DATA_DIR) {
+export async function sweep(proc: LocalProcess, root = process.env.TOKAMAQ_APP_DATA_DIR) {
   if (!root) return;
-  await sweepParent(await privateParent(root));
+  const account = windows ? await windowsAccount(proc) : undefined;
+  await sweepParent(await privateParent(proc, root, account));
 }
 
 async function sweepParent(parent: string) {
@@ -83,15 +103,16 @@ async function sweepParent(parent: string) {
   }
 }
 
-export async function claudeMcp(session: Session, root = process.env.TOKAMAQ_APP_DATA_DIR) {
-  const parent = await privateParent(root);
+export async function claudeMcp(session: Session, proc: LocalProcess, root = process.env.TOKAMAQ_APP_DATA_DIR) {
+  const account = windows ? await windowsAccount(proc) : undefined;
+  const parent = await privateParent(proc, root, account);
   await sweepParent(parent);
   const folder = await mkdtemp(join(parent, `turn-${process.pid}-`));
   const close = () => clear(folder).catch(() => {});
   try {
-    if (windows) {
-      await restrictWindows(folder);
-      await assertPrivate(folder);
+    if (account) {
+      await restrictWindows(proc, folder, account);
+      await assertPrivate(proc, folder, account);
     }
     const mcpServers = {
       tokamaq: { type: "http", url: session.url, headers: tokamaqHeaders(session) },
