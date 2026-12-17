@@ -54,8 +54,7 @@ async function restrictWindows(proc: LocalProcess, dir: string, account: Windows
   await windowsCommand(proc, ["icacls.exe", dir, "/inheritance:r", "/grant:r", `*${account.sid}:(OI)(CI)F`]);
 }
 
-export async function assertPrivate(proc: LocalProcess, dir: string, account?: WindowsAccount) {
-  const user = account ?? await windowsAccount(proc);
+async function hasPrivateWindowsAcl(proc: LocalProcess, dir: string, user: WindowsAccount) {
   const stdout = await windowsCommand(proc, ["icacls.exe", dir]);
   // icacls prints the first ACE on the same line as the folder path.
   const listing = stdout.toLowerCase().startsWith(dir.toLowerCase() + " ") ? stdout.slice(dir.length) : stdout;
@@ -64,8 +63,32 @@ export async function assertPrivate(proc: LocalProcess, dir: string, account?: W
     return match ? [{ principal: match[1]!.toLowerCase(), rights: match[2]! }] : [];
   });
   const [only] = entries;
-  if (entries.length !== 1 || !only || only.principal !== user.name || only.rights !== "(OI)(CI)(F)")
+  return entries.length === 1 && only?.principal === user.name && only.rights === "(OI)(CI)(F)";
+}
+
+export async function assertPrivate(proc: LocalProcess, dir: string, account?: WindowsAccount) {
+  if (!await hasPrivateWindowsAcl(proc, dir, account ?? await windowsAccount(proc))) {
     throw new Error("MCP turn storage is not private.");
+  }
+}
+
+async function privateWindowsParent(proc: LocalProcess, parent: string, account: WindowsAccount, created: boolean) {
+  if (!created) {
+    if (await hasPrivateWindowsAcl(proc, parent, account)) return;
+    try {
+      await rmdir(parent);
+      await mkdir(parent);
+    } catch (error) {
+      throw new Error("MCP turn storage is not private.", { cause: error });
+    }
+  }
+  try {
+    await restrictWindows(proc, parent, account);
+    await assertPrivate(proc, parent, account);
+  } catch (error) {
+    await rmdir(parent).catch(() => {});
+    throw error;
+  }
 }
 
 async function privateParent(proc: LocalProcess, root: string | undefined, account: WindowsAccount | undefined) {
@@ -75,13 +98,7 @@ async function privateParent(proc: LocalProcess, root: string | undefined, accou
   const stat = await lstat(parent);
   if (!stat.isDirectory()) throw new Error("MCP turn storage is not private.");
   if (account) {
-    try {
-      if (created !== undefined) await restrictWindows(proc, parent, account);
-      await assertPrivate(proc, parent, account);
-    } catch (error) {
-      if (created !== undefined) await rmdir(parent).catch(() => {});
-      throw error;
-    }
+    await privateWindowsParent(proc, parent, account, created !== undefined);
   } else if (stat.mode & 0o077) {
     throw new Error("MCP turn storage is not private.");
   }

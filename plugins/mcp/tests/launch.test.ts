@@ -88,6 +88,31 @@ test.skipIf(process.platform !== "win32")("Windows can retry after the first par
   }
 });
 
+test.skipIf(process.platform !== "win32")("Windows recovers an empty turn parent with inherited permissions", async () => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), "mcp-acl-existing-"));
+  const parent = path.join(root, "mcp-turns");
+  await fs.mkdir(parent);
+  const existing = path.join(parent, "existing");
+  try {
+    await expect(assertPrivate(proc, parent)).rejects.toThrow("MCP turn storage is not private.");
+    await fs.writeFile(existing, "fixture");
+    await expect(claudeMcp(session, proc, root)).rejects.toThrow("MCP turn storage is not private.");
+    expect(await fs.readFile(existing, "utf8")).toBe("fixture");
+    await fs.unlink(existing);
+    const turn = await claudeMcp(session, proc, root);
+    try {
+      await assertPrivate(proc, parent);
+      await assertPrivate(proc, path.dirname(turn.args[1]!));
+    } finally {
+      await turn.close();
+    }
+  } finally {
+    await fs.unlink(existing).catch(() => {});
+    await fs.rmdir(parent);
+    await fs.rmdir(root);
+  }
+});
+
 test("Codex only configures Tokamaq and sources both credentials from the environment", () => {
   const { args, env } = codexMcp(session);
   expect(args.filter((arg) => arg !== "-c").map((arg) => arg.split("=")[0])).toEqual([
