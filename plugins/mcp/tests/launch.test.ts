@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
-import { claudeMcp, sweep } from "../../claude/src/server/mcp-files";
+import { assertPrivate, claudeMcp, sweep } from "../../claude/src/server/mcp-files";
 import { codexMcp } from "../../codex/src/server/mcp";
 import { mcpRedactor, mcpStreamRedactor } from "../../ai/src/server/mcp-redact";
 import { newToken, tokenHash } from "../src/server/token";
@@ -14,15 +14,20 @@ const session = {
   tools: ["chat__threads__get", "chat__threads__rename"],
 };
 
-test.skipIf(process.platform === "win32")("Claude gets one endpoint in a private file and abandoned files are swept", async () => {
+test("Claude gets one endpoint in a private file and abandoned files are swept", async () => {
   const root = await fs.mkdtemp(path.join(tmpdir(), "mcp-wiring-"));
   const parent = path.join(root, "mcp-turns");
   const claude = await claudeMcp(session, root);
   try {
     expect(claude.args[0]).toBe("--mcp-config");
     const file = claude.args[1]!;
-    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
-    expect((await fs.stat(path.dirname(file))).mode & 0o777).toBe(0o700);
+    if (process.platform === "win32") {
+      await assertPrivate(path.dirname(file));
+      await assertPrivate(parent);
+    } else {
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+      expect((await fs.stat(path.dirname(file))).mode & 0o777).toBe(0o700);
+    }
     expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ mcpServers: {
       tokamaq: { url: session.url, type: "http",
         headers: { Authorization: "Bearer fixture bearer", "Tokamaq-Caller-Grant": "fixture grant" } },
@@ -36,6 +41,15 @@ test.skipIf(process.platform === "win32")("Claude gets one endpoint in a private
     expect(await fs.readdir(parent)).toEqual([]);
     await fs.rmdir(parent);
     await fs.rmdir(root);
+  }
+});
+
+test.skipIf(process.platform !== "win32")("Windows rejects a turn folder that other accounts can read", async () => {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), "mcp-acl-"));
+  try {
+    await expect(assertPrivate(dir)).rejects.toThrow("MCP turn storage is not private.");
+  } finally {
+    await fs.rmdir(dir);
   }
 });
 
